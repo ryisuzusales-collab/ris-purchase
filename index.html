@@ -272,6 +272,7 @@ a.btn{text-decoration:none;display:inline-block}
 .mbar{height:10px;background:var(--line);border-radius:6px;overflow:hidden;margin:8px 0 4px}
 .mbar i{display:block;height:100%;background:var(--green)}
 .mbar i.mid{background:var(--amber)} .mbar i.hi{background:var(--red)}
+.colleague{font-size:11.5px;font-weight:600;background:var(--blue-bg);color:var(--blue);border-radius:4px;padding:0 6px;margin-left:4px}
 .linebar{background:var(--amber-bg);color:var(--amber);font-size:13px;padding:8px 16px;text-align:center}
 
 @media (max-width:640px){
@@ -386,12 +387,14 @@ async function testNotify() {
 /* ======================= สถานะแอป ======================= */
 let sb;
 const S = {
-  returns: [], contacts: [], site: '',
+  returns: [], contacts: [], site: '', mine: false,
   user: null, me: null, rows: [], profiles: [],
   view: 'list', filter: 'open', q: '', type: '', calMonth: null,
   pendingFiles: [], modalId: null, editVendors: null, editMode: null,
 };
 const isStaff = () => S.me && ['staff', 'moririn', 'admin'].includes(S.me.role);
+const isMine = r => r.requester_id === S.me?.id;
+const deptView = () => S.me?.role === 'requester' && !!S.me.dept;   // ผู้สั่งที่มีแผนก เห็นใบงานทั้งแผนก
 const isAcct = () => S.me?.role === 'accounting';   // ดูและพิมพ์งานที่เรียบร้อยแล้วอย่างเดียว
 const siteOk = r => !S.site || r.site === S.site;
 const canDone = () => S.me && ['staff', 'admin'].includes(S.me.role);   // เปลี่ยนเป็นเรียบร้อย: เฉพาะจัดซื้อและแอดมิน
@@ -681,6 +684,7 @@ function subscribe() {
   sb.channel('rt-me')
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles', filter: 'id=eq.' + S.me.id }, async p => {
       if (!p.new.active) { await sb.auth.signOut(); location.reload(); return; }
+      if (p.new.role === S.me.role && (p.new.dept || '') !== (S.me.dept || '')) { S.me = p.new; toast('แผนกของคุณเปลี่ยนเป็น ' + (p.new.dept || '-')); await loadAll(); renderShell(); return; }
       if (p.new.role !== S.me.role) { toast('สิทธิ์ของคุณเปลี่ยนเป็น ' + ROLE[p.new.role]); S.me = p.new; await loadAll(); renderShell(); }
     }).subscribe();
 }
@@ -728,8 +732,9 @@ function filtered(base) {
     }
     if (S.type && r.req_type !== S.type) return false;
     if (!siteOk(r)) return false;
+    if (S.mine && deptView() && !isMine(r)) return false;
     if (q) {
-      const hay = [pr(r.id), r.title, r.detail, r.requester_name, r.branch, r.site, ...Object.values(itemsOf(r)).flat().map(x => x.text), ...(r.vendors || []).map(v => v.name)].join(' ').toLowerCase();
+      const hay = [pr(r.id), r.title, r.detail, r.requester_name, r.branch, r.dept, r.site, ...Object.values(itemsOf(r)).flat().map(x => x.text), ...(r.vendors || []).map(v => v.name)].join(' ').toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -754,6 +759,7 @@ function toolbar(withStatus) {
   return `<div class="bar">
     ${withStatus ? `<div class="chips">${chips.map(([k, l]) => `<button class="chip ${S.filter === k ? 'on' : ''}" data-act="filter" data-v="${k}">${l} ${counts[k]}</button>`).join('')}</div>` : ''}
     ${siteSelect()}
+    ${deptView() ? `<select class="sel" id="mineSel" aria-label="ใบงานที่แสดง"><option value="">ทั้งแผนก${esc(S.me.dept)}</option><option value="1" ${S.mine ? 'selected' : ''}>เฉพาะของฉัน</option></select>` : ''}
     <input class="search" id="q" placeholder="ค้นหาเลขที่ ชื่องาน แผนก รายการ ผู้สั่ง ร้าน" value="${esc(S.q)}">
     <button class="btn" data-act="export">ส่งออก Excel</button>
     ${S.view !== 'trash' && !isAcct() ? `<button class="btn primary" data-act="create">+ สร้างคำขอ</button>` : ''}
@@ -773,6 +779,7 @@ function renderContent() {
     q.oninput = () => { S.q = q.value; if (S.view === 'list') renderList(); else { renderContent(); } };
     if (focusQ) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
   }
+  const ms = $('#mineSel'); if (ms) ms.onchange = () => { S.mine = !!ms.value; renderContent(); };
   const ss = $('#siteSel'); if (ss) ss.onchange = () => { S.site = ss.value; renderContent(); };
   const ts = $('#typeSel'); if (ts) ts.onchange = () => { S.type = ts.value; renderContent(); };
 }
@@ -799,7 +806,7 @@ function ticket(r) {
         ${r.unlock?.state === 'requested' ? '<span class="badge s-ret">ขอปลดล็อก</span>' : r.unlock?.state === 'unlocked' ? '<span class="badge s-new">ปลดล็อกแล้ว</span>' : ''}
         <span class="badge s-${r.status}" ${anyFlag(r) ? 'style="margin-left:0"' : ''}>${STATUS[r.status]}</span></div>
       <div class="ttl">${esc(r.title)}</div>
-      <div class="meta"><span>ผู้สั่ง <b>${esc(r.requester_name)}</b></span>
+      <div class="meta"><span>ผู้สั่ง <b>${esc(r.requester_name)}</b>${deptView() && !isMine(r) ? ' <span class="colleague">เพื่อนในแผนก</span>' : ''}</span>
         <span>แนบเมื่อ <b>${fmtDT(r.created_at)}</b></span>
         <span>ต้องการ <b>${(() => { const d = itemDates(r); return d.length > 1 ? fmtD(d[0]) + ' ถึง ' + fmtD(d[d.length - 1]) : fmtD(r.needed_date); })()}</b></span>
         ${CONFIG.ITEM_GROUPS.map(([k, l]) => { const n = itemsOf(r)[k].length; return n ? `<span>${l} <b>${n}</b> รายการ</span>` : ''; }).join('')}
@@ -983,12 +990,14 @@ function renderUsers() {
   const n = r => rows.filter(p => p.role === r && p.active).length;
   return `<div class="bar"><div class="callout" style="flex:1">เพิ่มเจ้าหน้าที่: ให้คนนั้นสมัครบัญชีจากหน้าเข้าสู่ระบบก่อน แล้วเปลี่ยนสิทธิ์เป็น "เจ้าหน้าที่จัดซื้อ" หรือ "เจ้าหน้าที่โมริริน" ที่ตารางนี้ เบอร์โทรและ LINE ของเจ้าหน้าที่จะแสดงให้ผู้สั่งกดติดต่อตอนขอปลดล็อก ลบเจ้าหน้าที่: เปลี่ยนกลับเป็น "ผู้สั่ง" หรือระงับบัญชี</div></div>
   <p class="note">แอดมิน ${n('admin')} คน, เจ้าหน้าที่จัดซื้อ ${n('staff')} คน, เจ้าหน้าที่โมริริน ${n('moririn')} คน, บัญชี / การเงิน ${n('accounting')} คน, ผู้สั่ง ${n('requester')} คน</p>
-  <div class="scroll"><table class="tbl"><thead><tr><th>ชื่อผู้ใช้</th><th>ชื่อ-นามสกุล</th><th>สาขา</th><th>สิทธิ์</th><th>เบอร์โทร</th><th>LINE ID / ลิงก์</th><th>ใช้งาน</th></tr></thead><tbody>
+  <datalist id="deptList">${[...new Set(rows.map(p => p.dept).filter(Boolean))].sort().map(d => `<option value="${esc(d)}">`).join('')}</datalist>
+  <div class="scroll"><table class="tbl"><thead><tr><th>ชื่อผู้ใช้</th><th>ชื่อ-นามสกุล</th><th>สาขา</th><th>แผนก</th><th>สิทธิ์</th><th>เบอร์โทร</th><th>LINE ID / ลิงก์</th><th>ใช้งาน</th></tr></thead><tbody>
   ${rows.map(p => {
     const self = p.id === S.me.id;
     return `<tr><td>${esc(p.username)}</td>
       <td><input class="inp" data-uf="full_name" data-uid="${p.id}" value="${esc(p.full_name)}"></td>
       <td><select class="inp" data-uf="branch" data-uid="${p.id}"><option value=""></option>${CONFIG.BRANCHES.map(b => `<option ${p.branch === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></td>
+      <td><input class="inp" data-uf="dept" data-uid="${p.id}" value="${esc(p.dept || '')}" list="deptList" placeholder="เช่น บัญชี" style="min-width:120px"></td>
       <td><select class="inp" data-uf="role" data-uid="${p.id}" ${self ? 'disabled title="เปลี่ยนสิทธิ์ตัวเองไม่ได้"' : ''}>${Object.entries(ROLE).map(([k, l]) => `<option value="${k}" ${p.role === k ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
       <td><input class="inp" data-uf="phone" data-uid="${p.id}" value="${esc(p.phone || '')}" inputmode="tel" placeholder="08x-xxx-xxxx" style="min-width:120px"></td>
       <td><input class="inp" data-uf="line_id" data-uid="${p.id}" value="${esc(p.line_id || '')}" placeholder="LINE ID หรือลิงก์" style="min-width:140px"></td>
@@ -1004,7 +1013,7 @@ document.addEventListener('change', async e => {
   const p = S.profiles.find(x => x.id === el.dataset.uid); if (p) p[el.dataset.uf] = val;
   toast('บันทึกแล้ว');
   loadContacts();
-  if (!['full_name', 'phone', 'line_id'].includes(el.dataset.uf)) renderContent();
+  if (!['full_name', 'phone', 'line_id', 'dept'].includes(el.dataset.uf)) renderContent();
 });
 
 /* ======================= สร้างคำขอ ======================= */
@@ -1019,7 +1028,7 @@ function openCreate() {
     <div class="f"><span class="lbl">สาขาของงานนี้</span><div class="seg">${CONFIG.SITES.map(x => `<label><input type="radio" name="site" value="${esc(x)}" required ${S.me.branch === x ? 'checked' : ''}><span>${esc(x)}</span></label>`).join('')}</div></div>
     <div class="grid2" style="margin-top:0">
       <label class="f"><span>ชื่องาน</span><input class="inp" name="title" required maxlength="200"></label>
-      <label class="f"><span>แผนก</span><input class="inp" name="b" required maxlength="100"></label>
+      <label class="f"><span>แผนก</span><input class="inp" name="b" required maxlength="100" value="${esc(S.me.dept || '')}"></label>
     </div>
     ${CONFIG.ITEM_GROUPS.map(([k, l]) => linesBlock(k, l)).join('')}
     <div class="f"><span class="lbl">แนบไฟล์เอกสาร (ใบขอซื้อ รูปภาพ ใบเสนอราคา ฯลฯ)</span>${fileAdder('+ แนบไฟล์')}<div id="flist"></div></div>
@@ -1155,7 +1164,7 @@ function openDetail(id, keepVendors) {
       const why = hasPendRet(r) ? 'ยังมีของคืนรอรับ' : anyFlag(r) ? 'มีการแก้ไขรอยืนยัน' : '';
       actions.push(`<button class="btn ok" data-act="closeJob" data-id="${r.id}" ${why ? `disabled title="${why}"` : ''}>จบงาน</button>`);
     }
-    if (isFin(r) && (isStaff() || isAcct() || r.requester_id === S.me.id)) actions.push(`<button class="btn dark" data-act="printReq" data-id="${r.id}">🖨️ พิมพ์ใบงาน</button>`);
+    if (isFin(r) && (isStaff() || isAcct() || isMine(r) || deptView())) actions.push(`<button class="btn dark" data-act="printReq" data-id="${r.id}">🖨️ พิมพ์ใบงาน</button>`);
     if (isAdmin() && !mode) left.push(`<button class="btn sm" data-act="edit" data-v="admin">แก้ไขข้อมูลคำขอ</button>`);
     if (canOwner && !mode) left.push(`<button class="btn sm ${r.status === 'new' ? '' : 'primary'}" data-act="edit" data-v="owner">แก้ไขใบงาน</button>`);
     if (ownerActive && r.status === 'pending' && !r.unlock && !mode) left.push(`<button class="btn sm" data-act="unlockForm" data-id="${r.id}">🔓 ขอปลดล็อกเพื่อแก้ไข</button>`);
@@ -1180,7 +1189,7 @@ function openDetail(id, keepVendors) {
     <div class="sec"><h4>ร้านหรือบุคคลที่ต้องไปซื้อ / ติดต่อ</h4>${vendorsHtml}</div>
     ${returnsHtml(r)}
     ${histHtml}
-    ${isAcct() ? `<p class="note" style="margin-top:16px">สิทธิ์บัญชี / การเงิน ดู เปิดไฟล์ และพิมพ์ได้อย่างเดียว</p>` : ''}${!isStaff() && !isAcct() && !mode ? `<p class="note" style="margin-top:16px">${ownerActive ? (r.status === 'new' ? 'จัดซื้อยังไม่รับทราบ แก้ไขหรือยกเลิกได้อิสระ' : canOwner ? 'ได้รับการปลดล็อกแล้ว กด "แก้ไขใบงาน" เพื่อแก้ไข' : 'ใบงานถูกล็อกหลังจัดซื้อรับทราบ ถ้าต้องการแก้ไขให้กด "ขอปลดล็อกเพื่อแก้ไข" ส่วนการแนบไฟล์เพิ่มทำได้ตลอด') : 'ใบงานนี้แก้ไขไม่ได้แล้ว ติดต่อเจ้าหน้าที่จัดซื้อหากต้องการเปลี่ยนแปลง'}</p>` : ''}
+    ${isAcct() ? `<p class="note" style="margin-top:16px">สิทธิ์บัญชี / การเงิน ดู เปิดไฟล์ และพิมพ์ได้อย่างเดียว</p>` : ''}${!isStaff() && !isAcct() && !mode ? `<p class="note" style="margin-top:16px">${ownerActive ? (r.status === 'new' ? 'จัดซื้อยังไม่รับทราบ แก้ไขหรือยกเลิกได้อิสระ' : canOwner ? 'ได้รับการปลดล็อกแล้ว กด "แก้ไขใบงาน" เพื่อแก้ไข' : 'ใบงานถูกล็อกหลังจัดซื้อรับทราบ ถ้าต้องการแก้ไขให้กด "ขอปลดล็อกเพื่อแก้ไข" ส่วนการแนบไฟล์เพิ่มทำได้ตลอด') : (!isMine(r) ? `ใบงานของ ${esc(r.requester_name)} (แผนก${esc(r.dept || '')}) ดูได้อย่างเดียว เฉพาะผู้สั่งเป็นคนแก้ไข ขอปลดล็อก หรือคืนของได้` : 'ใบงานนี้แก้ไขไม่ได้แล้ว ติดต่อเจ้าหน้าที่จัดซื้อหากต้องการเปลี่ยนแปลง')}</p>` : ''}
     <div class="foot"><div class="left">${left.join('')}</div>${actions.join('')}</div>
   </div>`);
   if ($('#e_items')) initLines($('#e_items'));
@@ -1577,7 +1586,7 @@ async function exportExcel() {
   const bk = iso => iso ? new Date(iso).toLocaleString('th-TH', { timeZone: TZ }) : '';
   const rows = list.map(r => {
     const o = {
-      'เลขที่': pr(r.id), 'สาขา': r.site || '', 'ชื่องาน': r.title, 'แผนก': r.branch || '',
+      'เลขที่': pr(r.id), 'สาขา': r.site || '', 'ชื่องาน': r.title, 'แผนก': r.branch || '', 'แผนกเจ้าของงาน': r.dept || '',
       ...Object.fromEntries(CONFIG.ITEM_GROUPS.map(([k, l]) => ['รายการ' + l, itemsOf(r)[k].map((x, i) => `${i + 1}. ${itemLabel(x)}`).join('\n')])),
       'ผู้สั่ง': r.requester_name, 'วันเวลาที่แนบ': bk(r.created_at), 'วันที่ต้องการใช้ (เร็วสุด)': fmtD(r.needed_date),
       'สถานะ': STATUS[r.status],
