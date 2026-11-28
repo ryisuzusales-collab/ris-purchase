@@ -625,6 +625,30 @@ async function loadAll() {
 /* ======================= เรียลไทม์ ======================= */
 let rtTimer;
 // อัปเดตเฉพาะแถวที่เปลี่ยน แทนการโหลดทั้งหมดใหม่ ประหยัด Egress ของ Supabase มาก
+// ใบงานที่เปิดดูอยู่ถูกคนอื่นแก้ไข: อัปเดตหน้าต่างให้ทันที (ยกเว้นกำลังพิมพ์หรือเปิดฟอร์มย่อยอยู่)
+function refreshOpenDetail(id) {
+  if (!id || S.modalId !== id || $('#modal').classList.contains('hidden') || S.editMode) return;
+  if (['#lp', '#rf', '#uf', '#rff', '#pwf', '#rpf', '#cf'].some(q => $(q))) return;
+  const a = document.activeElement;
+  if (a && a.closest && a.closest('#sheet') && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) {
+    toast('ใบงานนี้มีการอัปเดตจากเจ้าหน้าที่คนอื่น ปิดแล้วเปิดใหม่เพื่อดูข้อมูลล่าสุด'); return;
+  }
+  const y = $('#modal').scrollTop;
+  openDetail(id);
+  $('#modal').scrollTop = y;
+}
+// ตาข่ายกันพลาด: ทุก 1 นาทีถามเฉพาะใบงานที่เปลี่ยนหลังเวลาล่าสุดที่มีในเครื่อง (ข้อมูลน้อยมาก)
+async function catchUp() {
+  if (!S.me || document.hidden) return;
+  const mark = S.rows.reduce((m, r) => (r.updated_at || '') > m ? r.updated_at : m, '');
+  if (!mark) return;
+  const { data, error } = await sb.from('requests').select('*').gt('updated_at', mark).limit(200);
+  if (error || !data || !data.length) return;
+  data.forEach(n => { const i = S.rows.findIndex(r => r.id === n.id); if (i >= 0) S.rows[i] = n; else S.rows.push(n); });
+  renderContent(); renderHeaderCounts();
+  data.forEach(n => refreshOpenDetail(n.id));
+}
+setInterval(catchUp, 60000);
 async function applyChange(p) {
   if (p.eventType === 'DELETE') { S.rows = S.rows.filter(r => r.id !== p.old.id); return; }
   const n = p.new, i = S.rows.findIndex(r => r.id === n.id);
@@ -684,7 +708,7 @@ function subscribe() {
       }
       applyChange(p).then(() => {
         clearTimeout(rtTimer);
-        rtTimer = setTimeout(() => { renderContent(); renderHeaderCounts(); }, 200);
+        rtTimer = setTimeout(() => { renderContent(); renderHeaderCounts(); refreshOpenDetail(n.id); }, 200);
       });
     }).subscribe(status => {
       // ต่อเรียลไทม์ใหม่หลังเน็ตหลุด: โหลดข้อมูลทั้งหมดหนึ่งครั้งเพื่อเก็บตกที่พลาดไป
