@@ -837,6 +837,7 @@ function ticket(r) {
         <span class="badge s-${r.status}" ${anyFlag(r) ? 'style="margin-left:0"' : ''}>${STATUS[r.status]}</span></div>
       <div class="ttl">${esc(r.title)}</div>
       <div class="meta"><span>ผู้สั่ง <b>${esc(r.requester_name)}</b>${deptView() && !isMine(r) ? ' <span class="colleague">เพื่อนในแผนก</span>' : ''}</span>
+        ${r.event_date ? `<span>จัดงาน <b>${fmtD(r.event_date)}</b></span>` : ''}
         <span>แนบเมื่อ <b>${fmtDT(r.created_at)}</b></span>
         <span>ต้องการ <b>${(() => { const d = itemDates(r); return d.length > 1 ? fmtD(d[0]) + ' ถึง ' + fmtD(d[d.length - 1]) : fmtD(r.needed_date); })()}</b></span>
         ${CONFIG.ITEM_GROUPS.map(([k, l]) => { const n = itemsOf(r)[k].length; return n ? `<span>${l} <b>${n}</b> รายการ</span>` : ''; }).join('')}
@@ -1060,8 +1061,9 @@ function openCreate() {
     <div class="f"><span class="lbl">สาขาของงานนี้</span><div class="seg">${CONFIG.SITES.map(x => `<label><input type="radio" name="site" value="${esc(x)}" required ${S.me.branch === x ? 'checked' : ''}><span>${esc(x)}</span></label>`).join('')}</div></div>
     <div class="grid2" style="margin-top:0">
       <label class="f"><span>ชื่องาน</span><input class="inp" name="title" required maxlength="200"></label>
-      <label class="f"><span>แผนก</span><input class="inp" name="b" required maxlength="100" value="${esc(S.me.dept || '')}"></label>
+      <label class="f"><span>วันที่จัดงาน (ถ้ามี)</span><input class="inp" type="date" name="ev"></label>
     </div>
+    <label class="f"><span>แผนก</span><input class="inp" name="b" required maxlength="100" value="${esc(S.me.dept || '')}"></label>
     ${CONFIG.ITEM_GROUPS.map(([k, l]) => linesBlock(k, l)).join('')}
     <div class="f"><span class="lbl">แนบไฟล์เอกสาร (ใบขอซื้อ รูปภาพ ใบเสนอราคา ฯลฯ)</span>${fileAdder('+ แนบไฟล์')}<div id="flist"></div></div>
     <div class="foot"><button type="button" class="btn" data-act="close">ยกเลิก</button><button class="btn primary" id="cfBtn">ส่งคำขอ</button></div>
@@ -1102,7 +1104,7 @@ async function submitCreate(e) {
   try {
     files = await uploadFiles(S.pendingFiles);
     const { error } = await sb.from('requests').insert({
-      req_type: 'ใบงาน', site, branch: f.b.value.trim(), title: f.title.value.trim(), items,
+      req_type: 'ใบงาน', site, branch: f.b.value.trim(), title: f.title.value.trim(), event_date: f.ev.value || null, items,
       needed_date: earliest, files, requester_id: S.me.id, requester_name: S.me.full_name,
     });
     if (error) throw new Error(error.message);
@@ -1133,6 +1135,7 @@ function openDetail(id, keepVendors) {
       <div><span>แผนก</span>${esc(r.branch || '-')}</div>
       <div><span>ผู้สั่ง</span>${esc(r.requester_name)}</div>
       <div><span>วันเวลาที่แนบ</span>${fmtDT(r.created_at)}</div>
+      ${r.event_date ? `<div><span>วันที่จัดงาน</span><b>${fmtD(r.event_date)}</b></div>` : ''}
       <div><span>วันที่ต้องการใช้ (เร็วสุด)</span><b>${fmtD(r.needed_date)}</b>${dueTxt}</div>
       <div><span>สถานะ</span><span class="badge s-${r.deleted_at ? 'trash' : r.status}" style="margin:0">${r.deleted_at ? 'อยู่ในถังขยะ' : STATUS[r.status]}</span></div>
       ${CONFIG.ITEM_GROUPS.filter(([g]) => hasG(r, g)).map(([g, l]) => `<div><span>รับทราบงาน${l}</span>${r[ACK[g][0]] ? esc(r[ACK[g][0]]) + '<br><small>' + fmtDT(r[ACK[g][1]]) + '</small>' : '<b class="wait">รอรับทราบ</b>'}</div>`).join('')}
@@ -1380,8 +1383,9 @@ function editFormHtml(r, mode) {
     <div class="f"><span class="lbl">สาขา</span><select class="inp" id="e_site">${CONFIG.SITES.map(x => `<option ${r.site === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}${r.site && !CONFIG.SITES.includes(r.site) ? `<option selected>${esc(r.site)}</option>` : ''}</select></div>
     <div class="grid2">
       <label class="f"><span>ชื่องาน</span><input class="inp" id="e_title" value="${esc(r.title)}"></label>
-      <label class="f"><span>แผนก</span><input class="inp" id="e_b" value="${esc(r.branch)}"></label>
+      <label class="f"><span>วันที่จัดงาน (ถ้ามี)</span><input class="inp" type="date" id="e_ev" value="${esc(r.event_date || '')}"></label>
     </div>
+    <label class="f"><span>แผนก</span><input class="inp" id="e_b" value="${esc(r.branch)}"></label>
     <div id="e_items">${CONFIG.ITEM_GROUPS.map(([k, l]) => linesBlock(k, l, itemsOf(r)[k], owner, owner && !okSides.includes(k))).join('')}</div>
     ${owner ? `<div class="f"><span class="lbl">แนบไฟล์เพิ่ม (ไฟล์เดิมลบไม่ได้)</span>${fileAdder('+ แนบไฟล์')}<div id="flist"></div></div>` : ''}
     <label class="f"><span>เหตุผลที่แก้ไข (ถ้ามี)</span><textarea class="inp" id="e_reason" style="min-height:60px" placeholder="${afterAck ? 'ถ้าไม่ใส่ จะใช้เหตุผลตอนขอปลดล็อก' : 'เช่น ลดจาก 20 เหลือ 10 รีม'}"></textarea></label>
@@ -1504,6 +1508,7 @@ function printRequest(r) {
   <div class="info">
     <div><span>สาขา</span><b>${esc(r.site || '-')}</b></div>
     <div><span>ชื่องาน</span><b>${esc(r.title)}</b></div>
+    <div><span>วันที่จัดงาน</span>${r.event_date ? fmtD(r.event_date) : '-'}</div>
     <div><span>แผนก</span>${esc(r.branch || '-')}</div>
     <div><span>ผู้สั่ง</span>${esc(r.requester_name || '-')}</div>
     <div><span>วันเวลาที่แนบ</span>${fmtDT(r.created_at)}</div>
@@ -1630,7 +1635,7 @@ async function exportExcel() {
   const bk = iso => iso ? new Date(iso).toLocaleString('th-TH', { timeZone: TZ }) : '';
   const rows = list.map(r => {
     const o = {
-      'เลขที่': pr(r.id), 'สาขา': r.site || '', 'ชื่องาน': r.title, 'แผนก': r.branch || '', 'แผนกเจ้าของงาน': r.dept || '',
+      'เลขที่': pr(r.id), 'สาขา': r.site || '', 'ชื่องาน': r.title, 'วันที่จัดงาน': r.event_date ? fmtD(r.event_date) : '', 'แผนก': r.branch || '', 'แผนกเจ้าของงาน': r.dept || '',
       ...Object.fromEntries(CONFIG.ITEM_GROUPS.map(([k, l]) => ['รายการ' + l, itemsOf(r)[k].map((x, i) => `${i + 1}. ${itemLabel(x)}`).join('\n')])),
       'ผู้สั่ง': r.requester_name, 'วันเวลาที่แนบ': bk(r.created_at), 'วันที่ต้องการใช้ (เร็วสุด)': fmtD(r.needed_date),
       'สถานะ': STATUS[r.status],
@@ -1817,7 +1822,7 @@ const A = {
     let up = [];
     try {
       up = await uploadFiles(picked);
-      const fields = { site: $('#e_site').value, branch: $('#e_b').value.trim(), title: t, items, needed_date: earliest || r.needed_date, edit_reason: reason || null };
+      const fields = { site: $('#e_site').value, branch: $('#e_b').value.trim(), title: t, event_date: $('#e_ev').value || null, items, needed_date: earliest || r.needed_date, edit_reason: reason || null };
       if (up.length) fields.files = [...(r.files || []), ...up];
       if (await patch(id, fields, r.status === 'new' || !owner ? 'บันทึกการแก้ไขแล้ว' : 'บันทึกแล้ว แจ้งเตือนเจ้าหน้าที่แล้ว')) { S.editMode = null; openDetail(id); return; }
     } catch (x) { toast(x.message, 'err'); }
