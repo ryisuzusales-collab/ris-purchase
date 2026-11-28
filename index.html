@@ -462,7 +462,17 @@ document.addEventListener('keydown', e => {
 const fmtB = n => Number(n || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const isDoneLine = x => !!(x.bought || x.price != null || (x.receipts || []).length);
 const lineUrl = v => /^https?:\/\//i.test(v) ? v : v.startsWith('@') ? 'https://line.me/R/ti/p/' + encodeURIComponent(v) : 'https://line.me/ti/p/~' + encodeURIComponent(v.replace(/^~/, ''));
-const unlockForMe = r => r.unlock?.state === 'requested' && (S.me?.role === 'admin' || (r.unlock.sides || []).some(x => mySides().includes(x)));
+const isMori = () => S.me?.role === 'moririn';
+const hasG = (r, g) => (itemsOf(r)[g] || []).length > 0;
+// เจ้าหน้าที่โมริริน: จัดการได้เฉพาะส่วนโมริริน ส่วนงานทั้งใบเป็นของจัดซื้อเมื่อใบงานมีรายการจัดซื้อ
+const canGroup = g => !isMori() || g === 'moririn';
+const canWhole = r => !isMori() || !hasG(r, 'purchase');
+const canRet = t => !isMori() || (t.items || []).every(x => x.group === 'moririn');
+const unlockApprover = r => {
+  const sides = r.unlock?.sides || [];
+  return isAdmin() || sides.some(x => mySides().includes(x)) || (S.me?.role === 'staff' && sides.includes('moririn') && !hasG(r, 'moririn'));
+};
+const unlockForMe = r => r.unlock?.state === 'requested' && unlockApprover(r);
 function budget(r) {
   const per = {}; let total = 0, priced = 0, all = 0;
   Object.entries(itemsOf(r)).forEach(([g, a]) => a.forEach(x => { all++; if (x.price != null && x.price !== '') { const p = +x.price || 0; per[g] = (per[g] || 0) + p; total += p; priced++; } }));
@@ -498,7 +508,7 @@ const groupLabel = g => (CONFIG.ITEM_GROUPS.find(x => x[0] === g) || [, g])[1];
 function returnable(r) {
   if (r.deleted_at || r.status === 'new' || r.status === 'closed') return [];
   const out = [];
-  Object.entries(itemsOf(r)).forEach(([g, arr]) => arr.forEach((x, i) => { if (r.status === 'done' || x.bought) out.push({ g, i, text: x.text }); }));
+  Object.entries(itemsOf(r)).forEach(([g, arr]) => arr.forEach((x, i) => { if ((r.requester_id === S.me?.id || canGroup(g)) && (r.status === 'done' || x.bought)) out.push({ g, i, text: x.text }); }));
   return out;
 }
 let clockTimer2;
@@ -506,7 +516,7 @@ function startClock(label) {
   const tick = () => { const c = $('#clock'); if (!c) return clearInterval(clockTimer2); c.textContent = label + ': ' + new Date().toLocaleString('th-TH', { timeZone: TZ, dateStyle: 'full', timeStyle: 'medium' }) + ' น.'; };
   clearInterval(clockTimer2); tick(); clockTimer2 = setInterval(tick, 1000);
 }
-const needsAttn = r => r.status === 'new' || flagSides(r).some(x => mySides().includes(x)) || unlockForMe(r);
+const needsAttn = r => (r.status === 'new' && canWhole(r)) || flagSides(r).some(x => mySides().includes(x)) || unlockForMe(r);
 const short = (t, n = 120) => { t = String(t ?? ''); return t.length > n ? t.slice(0, n) + '…' : t; };
 function changeLine(c) {
   const v = x => c.date ? fmtD(x) : esc(short(x || '(ว่าง)'));
@@ -634,6 +644,8 @@ function subscribe() {
       if (p.eventType === 'INSERT' && isStaff() && n.requester_id !== S.me.id) {
         notify('งานใหม่ ' + pr(n.id), `${n.title}\nจาก ${n.requester_name || '-'}  ต้องการ ${fmtD(n.needed_date)}`);
       }
+      if (p.eventType === 'UPDATE' && isMori() && !S.rows.some(r => r.id === n.id) && (n.items?.moririn || []).length)
+        notify('มีงานโมริรินเพิ่มเข้ามา ' + pr(n.id), `${n.title}\nจาก ${n.requester_name || '-'}`);
       if (p.eventType === 'UPDATE') {
         const prev = S.rows.find(r => r.id === n.id);
           if (prev && 'unlock' in n && JSON.stringify(prev.unlock || null) !== JSON.stringify(n.unlock || null)) {
@@ -1118,9 +1130,9 @@ function openDetail(id, keepVendors) {
   const files = (r.files || []).map(f => `<div class="file"><div class="fn"><b>${esc(f.name)}</b><small>${fmtSize(f.size || 0)}, แนบโดย ${esc(f.uploaded_by || '-')} เมื่อ ${fmtDT(f.uploaded_at)}</small></div><button class="btn sm" data-act="file" data-path="${esc(f.path)}">เปิด</button></div>`).join('') || '<p class="note">ไม่มีไฟล์แนบ</p>';
 
   let vendorsHtml;
-  if (staffCan && r.status === 'new') {
+  if (staffCan && !isMori() && r.status === 'new') {
     vendorsHtml = `<div class="callout">กดยืนยันรับทราบก่อน แล้วจึงเพิ่มร้านหรือบุคคลที่ต้องไปซื้อหรือติดต่อ</div>`;
-  } else if (staffCan) {
+  } else if (staffCan && !isMori()) {
     vendorsHtml = `<div id="vrows">${S.editVendors.map((v, i) => `
       <div class="vrow" data-i="${i}">
         <input class="inp" data-vf="name" placeholder="ชื่อร้าน / บุคคล" value="${esc(v.name)}">
@@ -1159,7 +1171,7 @@ function openDetail(id, keepVendors) {
   const actions = [];
   const left = [];
   if (!r.deleted_at) {
-    if (staffCan && r.status === 'new') actions.push(`<button class="btn primary" data-act="ack" data-id="${r.id}">ยืนยันรับทราบ</button>`);
+    if (staffCan && canWhole(r) && r.status === 'new') actions.push(`<button class="btn primary" data-act="ack" data-id="${r.id}">ยืนยันรับทราบ</button>`);
     if (staffCan && canDone() && r.status === 'pending') actions.push(`<button class="btn ok" data-act="done" data-id="${r.id}" ${anyFlag(r) ? 'disabled title="ต้องยืนยันการแก้ไขทุกฝั่งก่อน"' : ''}>เปลี่ยนเป็นเรียบร้อย</button>`);
     if (isAdmin() && r.status === 'done') actions.push(`<button class="btn" data-act="reopen" data-id="${r.id}">ย้อนกลับเป็นรอดำเนินการ</button>`);
     if (isAdmin() && r.status === 'closed') actions.push(`<button class="btn" data-act="reopenDone" data-id="${r.id}">ย้อนกลับเป็นเรียบร้อย</button>`);
@@ -1174,10 +1186,10 @@ function openDetail(id, keepVendors) {
     if (ownerActive && r.status === 'new' && !mode) left.push(`<button class="btn sm danger" data-act="cancelReq" data-id="${r.id}">ยกเลิกใบงาน</button>`);
     if ((isAdmin() || ownerActive) && !mode) left.push(`<label class="btn sm" style="cursor:pointer">+ แนบไฟล์เพิ่ม<input type="file" multiple id="addFiles" class="hidden"></label>`);
     if ((r.requester_id === S.me.id || isStaff()) && returnable(r).length && !mode) left.push(`<button class="btn sm" data-act="returnForm" data-id="${r.id}">คืนของ</button>`);
-    if (staffCan) left.push(`<button class="btn sm danger" data-act="trash" data-id="${r.id}">ย้ายลงถัง</button>`);
+    if (staffCan && canWhole(r)) left.push(`<button class="btn sm danger" data-act="trash" data-id="${r.id}">ย้ายลงถัง</button>`);
   } else {
     if (isFin(r) && (isStaff() || isAcct())) actions.push(`<button class="btn dark" data-act="printReq" data-id="${r.id}">🖨️ พิมพ์ใบงาน</button>`);
-    if (isStaff()) actions.push(`<button class="btn" data-act="restore" data-id="${r.id}">กู้คืน</button>`);
+    if (isStaff() && canWhole(r)) actions.push(`<button class="btn" data-act="restore" data-id="${r.id}">กู้คืน</button>`);
     if (isAdmin()) actions.push(`<button class="btn danger" data-act="purge" data-id="${r.id}">ลบถาวร</button>`);
   }
 
@@ -1192,7 +1204,7 @@ function openDetail(id, keepVendors) {
     <div class="sec"><h4>ร้านหรือบุคคลที่ต้องไปซื้อ / ติดต่อ</h4>${vendorsHtml}</div>
     ${returnsHtml(r)}
     ${histHtml}
-    ${isAcct() ? `<p class="note" style="margin-top:16px">สิทธิ์บัญชี / การเงิน ดู เปิดไฟล์ และพิมพ์ได้อย่างเดียว</p>` : ''}${!isStaff() && !isAcct() && !mode ? `<p class="note" style="margin-top:16px">${ownerActive ? (r.status === 'new' ? 'จัดซื้อยังไม่รับทราบ แก้ไขหรือยกเลิกได้อิสระ' : canOwner ? 'ได้รับการปลดล็อกแล้ว กด "แก้ไขใบงาน" เพื่อแก้ไข' : 'ใบงานถูกล็อกหลังจัดซื้อรับทราบ ถ้าต้องการแก้ไขให้กด "ขอปลดล็อกเพื่อแก้ไข" ส่วนการแนบไฟล์เพิ่มทำได้ตลอด') : (!isMine(r) ? `ใบงานของ ${esc(r.requester_name)} (แผนก${esc(r.dept || '')}) ดูได้อย่างเดียว เฉพาะผู้สั่งเป็นคนแก้ไข ขอปลดล็อก หรือคืนของได้` : 'ใบงานนี้แก้ไขไม่ได้แล้ว ติดต่อเจ้าหน้าที่จัดซื้อหากต้องการเปลี่ยนแปลง')}</p>` : ''}
+    ${isMori() && hasG(r, 'purchase') && !r.deleted_at ? `<p class="note" style="margin-top:16px">ใบงานนี้มีรายการจัดซื้อด้วย คุณจัดการได้เฉพาะรายการโมริริน การรับทราบงาน ร้านค้า และการปิดงานเป็นหน้าที่ของเจ้าหน้าที่จัดซื้อ</p>` : ''}${isAcct() ? `<p class="note" style="margin-top:16px">สิทธิ์บัญชี / การเงิน ดู เปิดไฟล์ และพิมพ์ได้อย่างเดียว</p>` : ''}${!isStaff() && !isAcct() && !mode ? `<p class="note" style="margin-top:16px">${ownerActive ? (r.status === 'new' ? 'จัดซื้อยังไม่รับทราบ แก้ไขหรือยกเลิกได้อิสระ' : canOwner ? 'ได้รับการปลดล็อกแล้ว กด "แก้ไขใบงาน" เพื่อแก้ไข' : 'ใบงานถูกล็อกหลังจัดซื้อรับทราบ ถ้าต้องการแก้ไขให้กด "ขอปลดล็อกเพื่อแก้ไข" ส่วนการแนบไฟล์เพิ่มทำได้ตลอด') : (!isMine(r) ? `ใบงานของ ${esc(r.requester_name)} (แผนก${esc(r.dept || '')}) ดูได้อย่างเดียว เฉพาะผู้สั่งเป็นคนแก้ไข ขอปลดล็อก หรือคืนของได้` : 'ใบงานนี้แก้ไขไม่ได้แล้ว ติดต่อเจ้าหน้าที่จัดซื้อหากต้องการเปลี่ยนแปลง')}</p>` : ''}
     <div class="foot"><div class="left">${left.join('')}</div>${actions.join('')}</div>
   </div>`);
   if ($('#e_items')) initLines($('#e_items'));
@@ -1207,7 +1219,7 @@ function itemsHtml(r, staffCan) {
       const due = isFin(r) || x.bought ? '' : d < 0 ? `, เลย ${-d} วัน` : d === 0 ? ', วันนี้' : `, อีก ${d} วัน`;
       const rc = x.receipts || [];
       const info = x.bought ? `<div class="doneinfo">✓ ดำเนินการแล้ว${x.price != null ? `, ราคา <b>${fmtB(x.price)}</b> บาท` : ''}${rc.length ? `, ใบเสร็จ ${rc.map((f, j) => `<a href="#" data-act="file" data-path="${esc(f.path)}">${rc.length > 1 ? 'ไฟล์ ' + (j + 1) : 'เปิดดู'}</a>`).join(' ')}` : ', ยังไม่มีใบเสร็จ'}${x.bought_by ? ` <span class="note">(${esc(x.bought_by)})</span>` : ''}</div>` : '';
-      const btn = staffCan && r.status === 'pending' ? `<button class="btn sm ${x.bought ? '' : 'ok'}" data-act="linePanel" data-id="${r.id}" data-g="${k}" data-i="${i}">${x.bought ? 'แก้ไขราคา / ใบเสร็จ' : 'ดำเนินการแล้ว'}</button>` : '';
+      const btn = staffCan && canGroup(k) && r.status === 'pending' ? `<button class="btn sm ${x.bought ? '' : 'ok'}" data-act="linePanel" data-id="${r.id}" data-g="${k}" data-i="${i}">${x.bought ? 'แก้ไขราคา / ใบเสร็จ' : 'ดำเนินการแล้ว'}</button>` : '';
       return `<li class="${x.bought ? 'bought' : ''}"><div class="lirow"><span class="it">${esc(x.text)}</span><span class="note">ต้องการ ${fmtD(x.date)}${due}</span>${btn}</div>${info}</li>`;
     }).join('')}</ol></div>`;
   }).join('');
@@ -1234,7 +1246,7 @@ function unlockHtml(r) {
   const u = r.unlock; if (!u || r.deleted_at) return '';
   const sides = (u.sides || []).map(x => SIDE_LABEL[x]).join(' และ ');
   const owner = r.requester_id === S.me.id;
-  const can = isAdmin() || (u.sides || []).some(x => mySides().includes(x));
+  const can = unlockApprover(r);
   if (u.state === 'requested') return `<div class="unlockbox"><b>🔓 ขอปลดล็อกเพื่อแก้ไขรายการ${sides}</b>
     <div>เหตุผล: ${esc(u.reason)}</div><div class="note">ขอโดย ${esc(u.req_by)} เมื่อ ${fmtDT(u.req_at)}</div>
     <div class="acts">${can ? `<button class="btn sm danger" data-act="unlockReject" data-id="${r.id}">ไม่อนุมัติ</button><button class="btn sm primary" data-act="unlockApprove" data-id="${r.id}">ปลดล็อกให้แก้ไข</button>` : ''}
@@ -1247,14 +1259,14 @@ function unlockHtml(r) {
 function openUnlockForm(id) {
   const r = S.rows.find(x => x.id === id); if (!r) return;
   const it = itemsOf(r);
-  const avail = CONFIG.ITEM_GROUPS.filter(([k]) => it[k].length);
-  const groups = avail.length ? avail : CONFIG.ITEM_GROUPS;
-  const pre = groups.length === 1 ? [groups[0][0]] : [];
+  const groups = CONFIG.ITEM_GROUPS;   // แสดงทุกกลุ่ม เพื่อให้ขอเพิ่มรายการกลุ่มที่ยังไม่มีได้
+  const avail = groups.filter(([k]) => it[k].length);
+  const pre = avail.length === 1 ? [avail[0][0]] : [];
   openModal(`
   <div class="sh-h"><div><span class="prno">${pr(r.id)}</span><h2>ขอปลดล็อกเพื่อแก้ไข</h2></div><button class="x" data-act="close" aria-label="ปิด">✕</button></div>
   <form class="sh-b" id="uf">
     <p class="note" style="margin-top:0">ใบงานนี้จัดซื้อรับทราบแล้วจึงถูกล็อกไว้ เลือกส่วนที่ต้องการแก้ไขและบอกเหตุผล เจ้าหน้าที่ฝั่งนั้นจะได้รับแจ้งเตือนทันที</p>
-    <div class="f"><span class="lbl">ส่วนที่ต้องการแก้ไข</span>${groups.map(([k, l]) => `<label class="chk"><input type="checkbox" name="side" value="${k}" ${pre.includes(k) ? 'checked' : ''}> รายการ${l}</label>`).join('')}</div>
+    <div class="f"><span class="lbl">ส่วนที่ต้องการแก้ไข</span>${groups.map(([k, l]) => `<label class="chk"><input type="checkbox" name="side" value="${k}" ${pre.includes(k) ? 'checked' : ''}> ${it[k].length ? 'แก้ไขรายการ' + l : 'เพิ่มรายการ' + l + ' (ยังไม่มีในใบงานนี้)'}</label>`).join('')}</div>
     <label class="f"><span>เหตุผลที่ต้องการแก้ไข</span><textarea class="inp" name="reason" required placeholder="เช่น ขอเพิ่มกระดาษอีก 10 รีม"></textarea></label>
     <div id="ucontacts">${contactsHtml(pre)}</div>
     <div class="foot"><button type="button" class="btn" data-act="open" data-id="${r.id}">ย้อนกลับ</button><button class="btn primary" id="ufBtn">ส่งคำขอปลดล็อก</button></div>
@@ -1362,8 +1374,8 @@ function returnsHtml(r) {
       ${(t.files || []).map(f => `<div class="file" style="margin-top:6px"><div class="fn"><b>${esc(f.name)}</b><small>${fmtSize(f.size || 0)}</small></div><button class="btn sm" data-act="file" data-path="${esc(f.path)}">เปิด</button></div>`).join('')}
       <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:8px">
         ${!lk && t.status === 'pending' && t.requester_id === S.me.id ? `<button class="btn sm danger" data-act="retCancel" data-rid="${t.id}">ยกเลิกการคืน</button>` : ''}
-        ${!lk && t.status === 'pending' && isStaff() ? `<button class="btn sm ok" data-act="retConfirm" data-rid="${t.id}">ยืนยันรับคืน</button>` : ''}
-        ${!lk && t.status === 'received' && isStaff() ? `<button class="btn sm" data-act="refundForm" data-rid="${t.id}">${t.refund_amount != null || (t.refund_slips || []).length ? 'แก้ไขสลิปเงินคืน' : 'แนบสลิปเงินคืน'}</button>` : ''}
+        ${!lk && t.status === 'pending' && isStaff() && canRet(t) ? `<button class="btn sm ok" data-act="retConfirm" data-rid="${t.id}">ยืนยันรับคืน</button>` : ''}
+        ${!lk && t.status === 'received' && isStaff() && canRet(t) ? `<button class="btn sm" data-act="refundForm" data-rid="${t.id}">${t.refund_amount != null || (t.refund_slips || []).length ? 'แก้ไขสลิปเงินคืน' : 'แนบสลิปเงินคืน'}</button>` : ''}
         ${t.status === 'received' && (isStaff() || isAcct()) ? `<button class="btn sm dark" data-act="retPrint" data-rid="${t.id}">พิมพ์ใบคืนของ</button>` : ''}
       </div>
     </div>`).join('')}</div>`;
