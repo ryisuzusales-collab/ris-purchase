@@ -277,6 +277,12 @@ a.btn{text-decoration:none;display:inline-block}
 .ulside .acts{margin-top:4px}
 .hist .h.unl{border-color:var(--amber)}
 b.wait{color:var(--amber)}
+.mstep{display:flex;gap:4px;align-items:center;flex-wrap:wrap;font-size:12px;margin:2px 0 6px}
+.mstep span{padding:1px 8px;border-radius:10px;background:var(--line);color:var(--muted)}
+.mstep span.on{background:var(--blue-bg);color:var(--blue);font-weight:600}
+.s-cancelled{background:var(--red-bg);color:var(--red)}
+.u-cancel .due{background:var(--line);color:var(--red)}
+.u-cancel{opacity:.7}
 .linebar{background:var(--amber-bg);color:var(--amber);font-size:13px;padding:8px 16px;text-align:center}
 
 @media (max-width:640px){
@@ -320,8 +326,9 @@ const daysUntil = ymd => Math.round((ymdUTC(ymd) - ymdUTC(todayYMD())) / 8640000
 const fmtDT = iso => iso ? new Date(iso).toLocaleString('th-TH', { timeZone: TZ, day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' }) + ' น.' : '-';
 const fmtD = ymd => { if (!ymd) return '-'; const [y, m, d] = ymd.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' }); };
 const fmtSize = b => b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
-const STATUS = { new: 'งานใหม่', pending: 'รอดำเนินการ', done: 'เรียบร้อย', closed: 'จบงาน' };
+const STATUS = { new: 'งานใหม่', pending: 'รอดำเนินการ', done: 'เรียบร้อย', closed: 'จบงาน', cancelled: 'ยกเลิกแล้ว' };
 const isFin = r => r.status === 'done' || r.status === 'closed';   // เรียบร้อยหรือจบงานแล้ว
+const isCancel = r => r.status === 'cancelled';
 const ROLE = { requester: 'ผู้สั่ง', staff: 'เจ้าหน้าที่จัดซื้อ', moririn: 'เจ้าหน้าที่โมริริน', accounting: 'บัญชี / การเงิน', admin: 'แอดมินหลัก' };
 
 function toast(msg, kind = '') {
@@ -416,7 +423,7 @@ const itemsOf = r => {
   return o;
 };
 const itemDates = r => [...new Set(Object.values(itemsOf(r)).flat().map(x => x.date).filter(Boolean))].sort();
-const itemLabel = x => `${x.text} (${fmtD(x.date)})${x.bought ? ' ✓ดำเนินการแล้ว' : ''}${x.price != null ? ' ' + fmtB(x.price) + ' บาท' : ''}`;
+const itemLabel = x => `${x.text} (${fmtD(x.date)})${x.bought ? ' ✓ดำเนินการแล้ว' : x.po ? ' [ส่ง PO แล้ว]' : x.confirm ? ' [คอนเฟิร์มแล้ว]' : x.quote ? ' [เสนอราคาแล้ว]' : ''}${x.price != null ? ' ' + fmtB(x.price) + ' บาท' : ''}`;
 const itemProgress = r => { const a = Object.values(itemsOf(r)).flat(); return [a.filter(x => x.bought).length, a.length]; };
 function linesBlock(key, label, values, lockBought, lockAll) {
   if (lockAll) return `<div class="lines locked-g" data-g="${key}"><h4 class="lh">${label} <span class="note">(ไม่ได้ปลดล็อก)</span></h4>
@@ -430,7 +437,7 @@ function linesBlock(key, label, values, lockBought, lockAll) {
 const lineRow = (v = {}, locked, lockText = 'ดำเนินการแล้ว') => {
   if (locked) return `<div class="line locked" data-item="${esc(JSON.stringify(v))}"><span class="ln"></span>
     <span class="lro">${esc(v.text)}</span><span class="lro">${fmtD(v.date)}</span><span class="lock" title="แก้ไขหรือลบไม่ได้">🔒 ${lockText}</span></div>`;
-  const extra = {}; ['bought', 'bought_by', 'bought_at', 'price', 'receipts'].forEach(k => { if (v[k] !== undefined) extra[k] = v[k]; });
+  const extra = {}; ['bought', 'bought_by', 'bought_at', 'price', 'receipts', 'quote', 'confirm', 'po'].forEach(k => { if (v[k] !== undefined) extra[k] = v[k]; });
   return `<div class="line" data-extra="${esc(JSON.stringify(extra))}"><span class="ln"></span>
   <input class="inp lt" value="${esc(v.text || '')}" maxlength="300">
   <input class="inp ld" type="date" value="${esc(v.date || '')}" aria-label="วันที่ต้องการใช้">
@@ -464,7 +471,7 @@ document.addEventListener('keydown', e => {
   const row = e.target.closest('.line'); addLineAfter(row, row.parentElement);
 });
 const fmtB = n => Number(n || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const isDoneLine = x => !!(x.bought || x.price != null || (x.receipts || []).length);
+const isDoneLine = x => !!(x.bought || x.price != null || (x.receipts || []).length || x.quote || x.confirm || x.po);
 const lineUrl = v => /^https?:\/\//i.test(v) ? v : v.startsWith('@') ? 'https://line.me/R/ti/p/' + encodeURIComponent(v) : 'https://line.me/ti/p/~' + encodeURIComponent(v.replace(/^~/, ''));
 const isMori = () => S.me?.role === 'moririn';
 const hasG = (r, g) => (itemsOf(r)[g] || []).length > 0;
@@ -525,7 +532,18 @@ function startClock(label) {
   const tick = () => { const c = $('#clock'); if (!c) return clearInterval(clockTimer2); c.textContent = label + ': ' + new Date().toLocaleString('th-TH', { timeZone: TZ, dateStyle: 'full', timeStyle: 'medium' }) + ' น.'; };
   clearInterval(clockTimer2); tick(); clockTimer2 = setInterval(tick, 1000);
 }
-const needsAttn = r => ackWaiting(r).some(canAckSide) || flagSides(r).some(x => mySides().includes(x)) || unlockForMe(r);
+// ===== ขั้นตอนรายการโมริริน =====
+const mStage = x => x.bought ? 'done' : x.po ? 'po' : x.confirm ? 'confirmed' : x.quote ? 'quoted' : 'none';
+const M_STAGE = { none: 'รอใบเสนอราคา', quoted: 'รอคอนเฟิร์ม', confirmed: 'คอนเฟิร์มเรียบร้อย', po: 'ดำเนินการแล้ว', done: 'ดำเนินการแล้ว' };
+const mActor = (r, st) => st === 'none' || st === 'po' ? isMori() : st === 'quoted' ? (isMine(r) || isAdmin()) : st === 'confirmed' ? ['staff', 'admin'].includes(S.me?.role) : false;
+const mLines = r => (itemsOf(r).moririn || []);
+const mAttn = r => r.status === 'pending' && !r.deleted_at && !sideNeedsAck(r, 'moririn')
+  && mLines(r).some(x => { const st = mStage(x); return (st === 'po' && isMori()) || (st === 'confirmed' && ['staff', 'admin'].includes(S.me?.role)); });
+const mSummary = r => { const c = {}; mLines(r).forEach(x => { const st = mStage(x); if (st !== 'done' && st !== 'none') c[st] = (c[st] || 0) + 1; }); return c; };
+// ===== ยกเลิกงาน =====
+const cancelWaiting = r => isCancel(r) ? CONFIG.ITEM_GROUPS.map(([g]) => g).filter(g => hasG(r, g) && !(r.cancel?.ack || {})[g]) : [];
+const cancelAttn = r => !r.deleted_at && cancelWaiting(r).some(canAckSide);
+const needsAttn = r => cancelAttn(r) || mAttn(r) || ackWaiting(r).some(canAckSide) || flagSides(r).some(x => mySides().includes(x)) || unlockForMe(r);
 const short = (t, n = 120) => { t = String(t ?? ''); return t.length > n ? t.slice(0, n) + '…' : t; };
 function changeLine(c) {
   const v = x => c.date ? fmtD(x) : esc(short(x || '(ว่าง)'));
@@ -697,6 +715,16 @@ function subscribe() {
             }
           }
         const pl = (prev?.edit_log || []).length, nl = (n.edit_log || []).length;
+        if (prev && nl > pl) (n.edit_log || []).slice(pl).forEach(e => {
+          if (e.by === S.me.full_name) return;
+          if (e.kind === 'cancel' && e.action === 'request' && CONFIG.ITEM_GROUPS.some(([g]) => (n.items?.[g] || []).length && canAckSide(g)))
+            notify('ยกเลิกงาน ' + pr(n.id), `${n.title}\nยกเลิกโดย ${e.by}: ${e.reason}`);
+          if (e.kind !== 'mori') return;
+          if (e.action === 'quote' && n.requester_id === S.me.id) notify('ใบเสนอราคารอคอนเฟิร์ม ' + pr(n.id), `${e.item}: ${fmtB(e.price)} บาท`);
+          if (e.action === 'confirm' && ['staff', 'admin'].includes(S.me.role)) notify('คอนเฟิร์มแล้ว รอแนบ PO ' + pr(n.id), `โมริริน: ${e.item}`);
+          if (e.action === 'po' && isMori()) notify('จัดซื้อส่งใบ PO แล้ว ' + pr(n.id), `โมริริน: ${e.item}`);
+          if (e.action === 'done' && n.requester_id === S.me.id) notify('โมริรินดำเนินการแล้ว ' + pr(n.id), e.item);
+        });
         const last = (n.edit_log || [])[nl - 1];
         if (prev && nl > pl && last?.kind === 'edit' && last.by !== S.me.full_name && (n.requester_id === S.me.id || (isStaff() && (!last.sides || last.sides.some(x => mySides().includes(x)))))) {
           notify('มีการแก้ไข' + (last.sides ? ' (' + last.sides.map(x => SIDE_LABEL[x]).join(', ') + ')' : '') + ' ' + pr(n.id), `${n.title}\nแก้โดย ${last.by}${last.role ? ' (' + last.role + ')' : ''}: ${(last.changes || []).map(c => c.field).join(', ')}${last.reason ? '\nเหตุผล: ' + last.reason : ''}`);
@@ -779,8 +807,8 @@ function filtered(base) {
   const q = S.q.trim().toLowerCase();
   return base.filter(r => {
     if (S.view !== 'trash') {
-      if (S.filter === 'open' && isFin(r)) return false;
-      if (['new', 'pending', 'done', 'closed'].includes(S.filter) && r.status !== S.filter) return false;
+      if (S.filter === 'open' && (isFin(r) || (isCancel(r) && !cancelAttn(r)))) return false;
+      if (['new', 'pending', 'done', 'closed', 'cancelled'].includes(S.filter) && r.status !== S.filter) return false;
       if (S.filter === 'attn' && !attnAny(r)) return false;
     }
     if (S.type && r.req_type !== S.type) return false;
@@ -795,7 +823,7 @@ function filtered(base) {
 }
 function sortUrgent(list) {
   return list.sort((a, b) => {
-    const da = isFin(a) ? (a.status === 'closed' ? 2 : 1) : 0, db = isFin(b) ? (b.status === 'closed' ? 2 : 1) : 0;
+    const rk = x => isCancel(x) ? 3 : isFin(x) ? (x.status === 'closed' ? 2 : 1) : 0, da = rk(a), db = rk(b);
     if (da !== db) return da - db;
     if (da) return (b.closed_at || b.completed_at || '').localeCompare(a.closed_at || a.completed_at || '');
     return a.needed_date.localeCompare(b.needed_date) || a.created_at.localeCompare(b.created_at);
@@ -804,10 +832,10 @@ function sortUrgent(list) {
 
 const siteSelect = () => `<select class="sel" id="siteSel" aria-label="สาขา"><option value="">ทุกสาขา</option>${CONFIG.SITES.map(x => `<option ${S.site === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
 function toolbar(withStatus) {
-    const counts = { open: 0, new: 0, pending: 0, done: 0, closed: 0, all: 0, attn: 0 };
-  live().forEach(r => { counts.all++; counts[r.status]++; if (!isFin(r)) counts.open++; if (attnAny(r)) counts.attn++; });
+    const counts = { open: 0, new: 0, pending: 0, done: 0, closed: 0, cancelled: 0, all: 0, attn: 0 };
+  live().forEach(r => { counts.all++; counts[r.status]++; if (!isFin(r) && !(isCancel(r) && !cancelAttn(r))) counts.open++; if (attnAny(r)) counts.attn++; });
   const chips = isAcct() ? [['all', 'ทั้งหมด'], ['done', 'เรียบร้อย'], ['closed', 'จบงาน']]
-    : [['open', 'ยังไม่เสร็จ'], ['new', 'งานใหม่'], ['pending', 'รอดำเนินการ'], ['done', 'เรียบร้อย'], ['closed', 'จบงาน'], ['all', 'ทั้งหมด']];
+    : [['open', 'ยังไม่เสร็จ'], ['new', 'งานใหม่'], ['pending', 'รอดำเนินการ'], ['done', 'เรียบร้อย'], ['closed', 'จบงาน'], ['cancelled', 'ยกเลิก'], ['all', 'ทั้งหมด']];
   if (isStaff()) chips.unshift(['attn', 'รอยืนยัน']);
   return `<div class="bar">
     ${withStatus ? `<div class="chips">${chips.map(([k, l]) => `<button class="chip ${S.filter === k ? 'on' : ''}" data-act="filter" data-v="${k}">${l} ${counts[k]}</button>`).join('')}</div>` : ''}
@@ -839,6 +867,7 @@ function renderContent() {
 
 /* ======================= มุมมองรายการ ======================= */
 function dueBlock(r) {
+  if (isCancel(r)) return ['u-cancel', '✕', 'ยกเลิก'];
   if (r.status === 'closed') return ['u-closed', '✓', 'จบงาน'];
   if (r.status === 'done') return ['u-done', '✓', 'เรียบร้อย'];
   const d = daysUntil(r.needed_date);
@@ -856,6 +885,8 @@ function ticket(r) {
         ${r.status === 'new' ? '<span class="new-dot" title="ยังไม่มีเจ้าหน้าที่รับทราบ"></span>' : ''}
         ${anyFlag(r) ? `<span class="badge s-edit">แก้ไข: ${flagSides(r).map(x => SIDE_LABEL[x]).join(', ')}</span>` : ''}
         ${hasPendRet(r) ? '<span class="badge s-ret">มีของคืนรอรับ</span>' : ''}
+        ${cancelWaiting(r).length ? `<span class="badge s-edit">ยกเลิก รอรับทราบ: ${cancelWaiting(r).map(x => SIDE_LABEL[x]).join(', ')}</span>` : ''}
+        ${(() => { const c = mSummary(r); return Object.keys(c).map(k => `<span class="badge s-ret">โมริริน: ${M_STAGE[k]}${c[k] > 1 ? ' ' + c[k] : ''}</span>`).join(''); })()}
         ${ulPending(r).length ? `<span class="badge s-ret">ขอปลดล็อก: ${ulPending(r).map(x => SIDE_LABEL[x]).join(', ')}</span>` : ulApproved(r).length ? '<span class="badge s-new">อนุมัติให้แก้ไขแล้ว</span>' : ''}
         ${r.status === 'pending' && ackWaiting(r).length ? `<span class="badge s-new">รอรับทราบ: ${ackWaiting(r).map(x => SIDE_LABEL[x]).join(', ')}</span>` : ''}
         <span class="badge s-${r.status}" ${anyFlag(r) ? 'style="margin-left:0"' : ''}>${STATUS[r.status]}</span></div>
@@ -882,6 +913,8 @@ function renderList() {
 const bkDay = iso => iso ? new Date(iso).toLocaleDateString('en-CA', { timeZone: TZ }) : '';
 const dueText = r => { const d = daysUntil(r.needed_date); return d < 0 ? `เลย ${-d} วัน` : d === 0 ? 'ใช้วันนี้' : `อีก ${d} วัน`; };
 function vendStat(r) {
+  if (cancelWaiting(r).length) return ['ยกเลิก รอรับทราบ: ' + cancelWaiting(r).map(x => SIDE_LABEL[x]).join(', '), true];
+  { const c = mSummary(r); if (c.confirmed) return ['โมริริน: รอ PO', true]; if (c.quoted) return ['โมริริน: รอคอนเฟิร์ม', true]; if (c.po) return ['โมริริน: รอดำเนินการ', true]; }
   if (ulPending(r).length) return ['ขอปลดล็อก: ' + ulPending(r).map(x => SIDE_LABEL[x]).join(', '), true];
   if (ackWaiting(r).length) return ['รอรับทราบ: ' + ackWaiting(r).map(x => SIDE_LABEL[x]).join(', '), true];
   if (anyFlag(r)) return ['แก้ไข: ' + flagSides(r).map(x => SIDE_LABEL[x]).join(', '), true];
@@ -892,7 +925,7 @@ function vendStat(r) {
 }
 function buildToday() {
   const t = todayYMD();
-  const open = live().filter(r => !isFin(r) && siteOk(r))
+  const open = live().filter(r => !isFin(r) && !isCancel(r) && siteOk(r))
     .sort((a, b) => a.needed_date.localeCompare(b.needed_date) || a.created_at.localeCompare(b.created_at));
   const pick = f => open.filter(f);
   const dd = r => daysUntil(r.needed_date);
@@ -924,6 +957,8 @@ function buildToday() {
     inToday: live().filter(r => bkDay(r.created_at) === t).length,
     doneToday: S.rows.filter(r => r.status === 'done' && bkDay(r.completed_at) === t).length,
   };
+  const canc = live().filter(r => cancelAttn(r) && siteOk(r));
+  if (canc.length) groups.splice(0, 0, { cls: 'g-over', title: 'รับทราบการยกเลิกงาน', hint: 'ผู้สั่งยกเลิกงานแล้ว หยุดดำเนินการและกดรับทราบการยกเลิก', items: canc });
   const retReq = live().filter(r => hasPendRet(r) && siteOk(r));
   if (retReq.length) groups.splice(1, 0, { cls: 'g-attn', title: 'รอรับคืนของ', hint: 'ผู้สั่งส่งของคืน ตรวจของแล้วกดยืนยันรับคืนในใบงาน', items: retReq });
   return { groups, shops, noVendor, stats };
@@ -1148,8 +1183,8 @@ function openDetail(id, keepVendors) {
   S.modalId = id;
   const d = daysUntil(r.needed_date);
   const dueTxt = isFin(r) ? '' : d < 0 ? ` (เลยกำหนด ${-d} วัน)` : d === 0 ? ' (วันนี้)' : ` (อีก ${d} วัน)`;
-  const staffCan = isStaff() && !r.deleted_at && !(r.status === 'closed' && !isAdmin());   // จบงานแล้ว: ล็อกทุกอย่าง ยกเว้นแอดมิน
-  const ownerActive = r.requester_id === S.me.id && !r.deleted_at && !isFin(r) && !isAdmin();
+  const staffCan = isStaff() && !r.deleted_at && !((r.status === 'closed' || isCancel(r)) && !isAdmin());   // จบงานแล้ว: ล็อกทุกอย่าง ยกเว้นแอดมิน
+  const ownerActive = r.requester_id === S.me.id && !r.deleted_at && !isFin(r) && !isCancel(r) && !isAdmin();
   const canOwner = ownerActive && (r.status === 'new' || ulApproved(r).length > 0);
   const mode = !r.deleted_at && (S.editMode === 'admin' && isAdmin() || S.editMode === 'owner' && canOwner) ? S.editMode : null;
 
@@ -1216,6 +1251,8 @@ function openDetail(id, keepVendors) {
       const lbl = { request: 'ขอปลดล็อกเพื่อแก้ไข' + (e.sides ? ' (' + e.sides.map(x => SIDE_LABEL[x]).join(', ') + ')' : ''), approve: 'อนุมัติการแก้ไข' + sd, reject: 'ไม่อนุมัติการแก้ไข' + sd, relock: 'ล็อกกลับ' + sd, cancel: 'ยกเลิกคำขอปลดล็อก' }[e.action] || 'ปลดล็อก';
       return `<div class="h ${e.action === 'approve' ? 'ack' : 'unl'}">${lbl} โดย <b>${esc(e.by)}</b> ${t}${e.reason ? `<div>เหตุผล: ${esc(e.reason)}</div>` : ''}</div>`;
     }
+    if (e.kind === 'mori') return `<div class="h ${e.action === 'done' || e.action === 'confirm' ? 'ack' : 'unl'}">${({ quote: 'ส่งใบเสนอราคา', confirm: 'คอนเฟิร์มใบเสนอราคา', po: 'ส่งใบ PO', done: 'ดำเนินการแล้ว' })[e.action] || ''} (โมริริน: ${esc(e.item || '')}${e.price != null ? ', ' + fmtB(e.price) + ' บาท' : ''}) โดย <b>${esc(e.by)}</b> ${t}</div>`;
+    if (e.kind === 'cancel') return `<div class="h edit">${e.action === 'request' ? 'ยกเลิกงาน' : 'รับทราบการยกเลิก' + sd} โดย <b>${esc(e.by)}</b> ${t}${e.reason ? `<div>เหตุผล: ${esc(e.reason)}</div>` : ''}</div>`;
     return `<div class="h edit">แก้ไขโดย <b>${esc(e.by)}</b>${e.role ? ' (' + esc(e.role) + ')' : ''} ${t}${e.approved_by ? `<div>อนุมัติการแก้ไขโดย <b>${esc(e.approved_by)}</b></div>` : ''}${e.reason ? `<div>เหตุผล: ${esc(e.reason)}</div>` : ''}<ul>${(e.changes || []).map(c => `<li class="chg">${changeLine(c)}</li>`).join('')}</ul></div>`;
   };
   const histHtml = log.length ? `<div class="sec hist"><h4>ประวัติ (แก้ไข ${log.filter(e => e.kind === 'edit').length} ครั้ง)</h4>${[...log].reverse().map(histLine).join('')}</div>` : '';
@@ -1235,6 +1272,7 @@ function openDetail(id, keepVendors) {
     if (isAdmin() && !mode) left.push(`<button class="btn sm" data-act="edit" data-v="admin">แก้ไขข้อมูลคำขอ</button>`);
     if (canOwner && !mode) left.push(`<button class="btn sm ${r.status === 'new' ? '' : 'primary'}" data-act="edit" data-v="owner">แก้ไขใบงาน</button>`);
     if (ownerActive && r.status === 'pending' && !r.unlock && !mode) left.push(`<button class="btn sm" data-act="unlockForm" data-id="${r.id}">🔓 ขอปลดล็อกเพื่อแก้ไข</button>`);
+    if ((isMine(r) || isAdmin()) && r.status === 'pending' && !r.deleted_at && !mode) left.push(`<button class="btn sm danger" data-act="cancelForm" data-id="${r.id}">ยกเลิกงาน</button>`);
     if (ownerActive && r.status === 'new' && !mode) left.push(`<button class="btn sm danger" data-act="cancelReq" data-id="${r.id}">ยกเลิกใบงาน</button>`);
     if ((isAdmin() || ownerActive) && !mode) left.push(`<label class="btn sm" style="cursor:pointer">+ แนบไฟล์เพิ่ม<input type="file" multiple id="addFiles" class="hidden"></label>`);
     if ((r.requester_id === S.me.id || isStaff()) && returnable(r).length && !mode) left.push(`<button class="btn sm" data-act="returnForm" data-id="${r.id}">คืนของ</button>`);
@@ -1248,6 +1286,7 @@ function openDetail(id, keepVendors) {
   openModal(`
   <div class="sh-h"><div><span class="prno">${pr(r.id)}</span><h2>${esc(r.title)}</h2></div><button class="x" data-act="close" aria-label="ปิด">✕</button></div>
   <div class="sh-b">
+    ${cancelHtml(r)}
     ${unlockHtml(r)}
     ${alertHtml}
     ${info}
@@ -1263,6 +1302,103 @@ function openDetail(id, keepVendors) {
   if ($('#fpick')) { bindFileAdder(); drawPending(); }
   const af = $('#addFiles'); if (af) af.onchange = () => adminAddFiles(r.id, [...af.files]);
 }
+function moriLineHtml(r, x, i, due) {
+  const st = mStage(x), live1 = r.status === 'pending' && !r.deleted_at && !sideNeedsAck(r, 'moririn');
+  const canView = isStaff() || isAcct() || isMine(r) || deptView();
+  let btn = '';
+  if (st === 'none') { if (live1 && isMori()) btn = `<button class="btn sm ok" data-act="moriPanel" data-id="${r.id}" data-i="${i}">ส่งใบเสนอราคา</button>`; }
+  else if (canView) btn = `<button class="btn sm ${live1 && mActor(r, st) ? (st === 'po' ? 'ok' : 'primary') : ''}" data-act="moriPanel" data-id="${r.id}" data-i="${i}">${st === 'done' ? 'ดูรายละเอียด' : M_STAGE[st]}</button>`;
+  const info = st === 'done' ? `<div class="doneinfo">✓ ดำเนินการแล้ว, ราคา <b>${fmtB(x.price)}</b> บาท${x.bought_by ? ` <span class="note">(${esc(x.bought_by)})</span>` : ''}</div>`
+    : st === 'none' ? `<div class="note">รอเจ้าหน้าที่โมริรินส่งใบเสนอราคา</div>`
+    : `<div class="mstep">${['quoted', 'confirmed', 'po'].map((k, j) => `<span class="${['quoted', 'confirmed', 'po'].indexOf(st) >= j ? 'on' : ''}">${['เสนอราคา', 'คอนเฟิร์ม', 'ส่ง PO'][j]}</span>`).join('')} <b>${fmtB(x.quote?.price)}</b> บาท</div>`;
+  return `<li class="${x.bought ? 'bought' : ''}"><div class="lirow"><span class="it">${esc(x.text)}</span><span class="note">ต้องการ ${fmtD(x.date)}${due}</span>${btn}</div>${info}</li>`;
+}
+function moriFilesBlock(title, obj) {
+  if (!obj) return '';
+  return `<div class="sec"><h4>${title}</h4>${obj.price != null ? `<div>ราคา <b>${fmtB(obj.price)}</b> บาท</div>` : ''}${(obj.files || []).map(fileRow).join('')}
+    <div class="note">${obj.by ? 'โดย ' + esc(obj.by) + ' ' : ''}${obj.at ? fmtDT(obj.at) : ''}</div></div>`;
+}
+function openMoriPanel(id, i) {
+  const r = S.rows.find(x => x.id === id); if (!r) return;
+  const x = mLines(r)[i]; if (!x) return;
+  const st = mStage(x), live1 = r.status === 'pending' && !r.deleted_at && !sideNeedsAck(r, 'moririn');
+  S.pendingFiles = [];
+  let act = '';
+  if (live1 && isMori() && (st === 'none' || st === 'quoted')) act = `<form id="mf">
+      <label class="f"><span>ราคา (บาท)</span><input class="inp" name="price" type="number" min="0" step="0.01" inputmode="decimal" required value="${x.quote?.price ?? ''}"></label>
+      <div class="f"><span class="lbl">ไฟล์ใบเสนอราคา</span>${(x.quote?.files || []).map(fileRow).join('')}${fileAdder('+ แนบไฟล์', 'image/*,.pdf')}<div id="flist"></div></div>
+      <div class="foot"><button type="button" class="btn" data-act="open" data-id="${r.id}">ย้อนกลับ</button><button class="btn primary" id="mfBtn">ยืนยันเสนอราคา</button></div></form>`;
+  else if (live1 && st === 'quoted' && (isMine(r) || isAdmin())) act = `<div class="callout">ตรวจราคาและไฟล์ใบเสนอราคา ถ้าถูกต้องกดคอนเฟิร์ม จากนั้นจัดซื้อจะออกใบ PO ให้${isAdmin() && !isMine(r) ? ' (คุณกดแทนผู้สั่งในฐานะแอดมิน)' : ''}</div>
+      <div class="foot"><button type="button" class="btn" data-act="open" data-id="${r.id}">ย้อนกลับ</button><button class="btn ok" data-act="moriConfirm" data-id="${r.id}" data-i="${i}">คอนเฟิร์ม</button></div>`;
+  else if (live1 && st === 'confirmed' && ['staff', 'admin'].includes(S.me.role)) act = `<form id="mf">
+      <div class="f"><span class="lbl">แนบใบ PO</span>${fileAdder('+ แนบ PO', 'image/*,.pdf')}<div id="flist"></div></div>
+      <div class="foot"><button type="button" class="btn" data-act="open" data-id="${r.id}">ย้อนกลับ</button><button class="btn primary" id="mfBtn">ยืนยันส่ง PO</button></div></form>`;
+  else if (live1 && st === 'po' && isMori()) act = `<div class="callout">เปิดดูใบ PO แล้วดำเนินงานตามใบ PO เมื่อเสร็จให้กดดำเนินการแล้ว</div>
+      <div class="foot"><button type="button" class="btn" data-act="open" data-id="${r.id}">ย้อนกลับ</button><button class="btn ok" data-act="moriDone" data-id="${r.id}" data-i="${i}">ดำเนินการแล้ว</button></div>`;
+  else act = `<div class="note">${st === 'done' ? 'รายการนี้ดำเนินการแล้ว' : 'ขั้นตอนต่อไป: ' + ({ none: 'โมริรินส่งใบเสนอราคา', quoted: 'ผู้สั่งคอนเฟิร์มใบเสนอราคา', confirmed: 'จัดซื้อส่งใบ PO', po: 'โมริรินดำเนินการตามใบ PO' })[st]}</div>
+      <div class="foot"><button type="button" class="btn" data-act="open" data-id="${r.id}">ย้อนกลับ</button></div>`;
+  openModal(`
+  <div class="sh-h"><div><span class="prno">${pr(r.id)} โมริริน</span><h2>${esc(x.text)}</h2></div><button class="x" data-act="close" aria-label="ปิด">✕</button></div>
+  <div class="sh-b">
+    <p class="note" style="margin-top:0">ต้องการ ${fmtD(x.date)}, สถานะ <b>${M_STAGE[st]}</b></p>
+    ${st !== 'none' && !(live1 && isMori() && st === 'quoted') ? moriFilesBlock('ใบเสนอราคา', x.quote) : ''}
+    ${x.confirm ? `<div class="sec"><h4>คอนเฟิร์มแล้ว</h4><div class="note">โดย ${esc(x.confirm.by)} ${fmtDT(x.confirm.at)}</div></div>` : ''}
+    ${moriFilesBlock('ใบ PO', x.po)}
+    ${x.bought ? `<div class="sec"><h4>ดำเนินการแล้ว</h4><div class="note">โดย ${esc(x.bought_by || '')} ${fmtDT(x.bought_at)}</div></div>` : ''}
+    ${act}
+  </div>`);
+  const f = $('#mf'); if (!f) return;
+  bindFileAdder();
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const btn = $('#mfBtn'); const quote = st === 'none' || st === 'quoted';
+    let price;
+    if (quote) { price = parseFloat(f.price.value); if (!(price >= 0)) return toast('ใส่ราคา', 'err'); }
+    const old = quote ? (x.quote?.files || []) : [];
+    if (!old.length && !S.pendingFiles.length) return toast(quote ? 'แนบไฟล์ใบเสนอราคาอย่างน้อย 1 ไฟล์' : 'แนบใบ PO อย่างน้อย 1 ไฟล์', 'err');
+    btn.disabled = true; btn.textContent = 'กำลังบันทึก...';
+    let up = [];
+    try {
+      up = await uploadFiles(S.pendingFiles);
+      const arr = mLines(r).map(o => ({ ...o }));
+      if (quote) arr[i].quote = { price, files: [...old, ...up] }; else arr[i].po = { files: up };
+      if (await patch(id, { items: { ...(r.items || {}), moririn: arr } }, quote ? 'ส่งใบเสนอราคาแล้ว รอผู้สั่งคอนเฟิร์ม' : 'ส่งใบ PO แล้ว')) { openDetail(id); return; }
+    } catch (x2) { toast(x2.message, 'err'); }
+    if (up.length) sb.storage.from(CONFIG.BUCKET).remove(up.map(z => z.path)).catch(() => {});
+    btn.disabled = false; btn.textContent = quote ? 'ยืนยันเสนอราคา' : 'ยืนยันส่ง PO';
+  };
+}
+async function moriSet(id, i, fields, msg) {
+  const r = S.rows.find(x => x.id === id); if (!r) return;
+  const arr = mLines(r).map(o => ({ ...o })); Object.assign(arr[i], fields);
+  if (await patch(id, { items: { ...(r.items || {}), moririn: arr } }, msg)) openDetail(id);
+}
+function cancelHtml(r) {
+  if (!isCancel(r) || !r.cancel) return '';
+  const c = r.cancel, ack = c.ack || {};
+  const sides = CONFIG.ITEM_GROUPS.filter(([g]) => hasG(r, g));
+  return `<div class="alert"><b>ยกเลิกงานแล้ว</b>เหตุผล: ${esc(c.reason)}<div class="note" style="color:inherit">ยกเลิกโดย ${esc(c.by)} เมื่อ ${fmtDT(c.at)}</div>
+    ${sides.map(([g, l]) => `<div class="ulside">${ack[g] ? `✓ ${l}รับทราบการยกเลิกแล้ว โดย ${esc(ack[g].by)} <small>${fmtDT(ack[g].at)}</small>` : `รอฝ่าย${l}รับทราบ`}
+      ${!ack[g] && canAckSide(g) && !r.deleted_at ? `<div class="acts"><button class="btn sm primary" data-act="cancelAck" data-id="${r.id}" data-side="${g}">รับทราบการยกเลิก (${l})</button></div>` : ''}</div>`).join('')}</div>`;
+}
+function openCancelForm(id) {
+  const r = S.rows.find(x => x.id === id); if (!r) return;
+  openModal(`
+  <div class="sh-h"><div><span class="prno">${pr(r.id)}</span><h2>ยกเลิกงาน</h2></div><button class="x" data-act="close" aria-label="ปิด">✕</button></div>
+  <form class="sh-b" id="cxf">
+    <p style="margin-top:0">${esc(r.title)}</p>
+    <p class="note">เจ้าหน้าที่${CONFIG.ITEM_GROUPS.filter(([g]) => hasG(r, g)).map(([, l]) => l).join('และ')}จะได้รับแจ้งเตือนให้หยุดดำเนินการและกดรับทราบการยกเลิก ยกเลิกแล้วแก้ไขใบงานนี้ไม่ได้อีก</p>
+    <label class="f"><span>เหตุผลที่ยกเลิก</span><textarea class="inp" name="reason" required placeholder="เช่น งานเลื่อนออกไป ไม่ต้องใช้แล้ว"></textarea></label>
+    <div class="foot"><button type="button" class="btn" data-act="open" data-id="${r.id}">ย้อนกลับ</button><button class="btn danger" id="cxBtn">ยืนยันยกเลิกงาน</button></div>
+  </form>`);
+  $('#cxf').onsubmit = async e => {
+    e.preventDefault();
+    const reason = e.target.reason.value.trim(); if (!reason) return toast('กรุณาระบุเหตุผล', 'err');
+    $('#cxBtn').disabled = true;
+    if (await patch(id, { cancel: { action: 'request', reason } }, 'ยกเลิกงานแล้ว แจ้งเตือนเจ้าหน้าที่แล้ว')) openDetail(id);
+    else $('#cxBtn').disabled = false;
+  };
+}
 function itemsHtml(r, staffCan) {
   return CONFIG.ITEM_GROUPS.map(([k, l]) => {
     const a = itemsOf(r)[k]; if (!a.length) return '';
@@ -1271,6 +1407,7 @@ function itemsHtml(r, staffCan) {
       const due = isFin(r) || x.bought ? '' : d < 0 ? `, เลย ${-d} วัน` : d === 0 ? ', วันนี้' : `, อีก ${d} วัน`;
       const rc = x.receipts || [];
       const info = x.bought ? `<div class="doneinfo">✓ ดำเนินการแล้ว${x.price != null ? `, ราคา <b>${fmtB(x.price)}</b> บาท` : ''}${rc.length ? `, ใบเสร็จ ${rc.map((f, j) => `<a href="#" data-act="file" data-path="${esc(f.path)}">${rc.length > 1 ? 'ไฟล์ ' + (j + 1) : 'เปิดดู'}</a>`).join(' ')}` : ', ยังไม่มีใบเสร็จ'}${x.bought_by ? ` <span class="note">(${esc(x.bought_by)})</span>` : ''}</div>` : '';
+      if (k === 'moririn') return moriLineHtml(r, x, i, due);
       const btn = staffCan && canGroup(k) && r.status === 'pending' && !sideNeedsAck(r, k) ? `<button class="btn sm ${x.bought ? '' : 'ok'}" data-act="linePanel" data-id="${r.id}" data-g="${k}" data-i="${i}">${x.bought ? 'แก้ไขราคา / ใบเสร็จ' : 'ดำเนินการแล้ว'}</button>` : '';
       return `<li class="${x.bought ? 'bought' : ''}"><div class="lirow"><span class="it">${esc(x.text)}</span><span class="note">ต้องการ ${fmtD(x.date)}${due}</span>${btn}</div>${info}</li>`;
     }).join('')}</ol></div>`;
@@ -1670,7 +1807,7 @@ async function exportExcel() {
       'เรียบร้อยโดย': r.completed_by || '', 'เวลาเรียบร้อย': bk(r.completed_at), 'จบงานโดย': r.closed_by || '', 'เวลาจบงาน': bk(r.closed_at),
       'แก้ไขแล้ว (ครั้ง)': (r.edit_log || []).filter(e => e.kind === 'edit').length,
       'การแก้ไขรอยืนยัน': flagSides(r).map(x => SIDE_LABEL[x]).join(', '),
-      'ประวัติการแก้ไข': (r.edit_log || []).map(e => e.kind === 'ack' ? `${bk(e.at)} รับทราบการแก้ไข${e.side ? ' (' + SIDE_LABEL[e.side] + ')' : ''} โดย ${e.by}` : e.kind === 'ack_side' ? `${bk(e.at)} รับทราบงาน (${SIDE_LABEL[e.side]}) โดย ${e.by}` : e.kind === 'unlock' ? `${bk(e.at)} ${({ request: 'ขอปลดล็อก', approve: 'อนุมัติการแก้ไข', reject: 'ไม่อนุมัติการแก้ไข', relock: 'ล็อกกลับ', cancel: 'ยกเลิกคำขอ' })[e.action] || ''}${e.side ? ' (' + SIDE_LABEL[e.side] + ')' : ''} โดย ${e.by}` : `${bk(e.at)} แก้โดย ${e.by}${e.approved_by ? ' (อนุมัติโดย ' + e.approved_by + ')' : ''}: ${(e.changes || []).map(c => c.from === undefined ? `${c.field} ${c.to}` : `${c.field} จาก "${c.from ?? ''}" เป็น "${c.to ?? ''}"`).join('; ')}`).join('\n'),
+      'ประวัติการแก้ไข': (r.edit_log || []).map(e => e.kind === 'ack' ? `${bk(e.at)} รับทราบการแก้ไข${e.side ? ' (' + SIDE_LABEL[e.side] + ')' : ''} โดย ${e.by}` : e.kind === 'ack_side' ? `${bk(e.at)} รับทราบงาน (${SIDE_LABEL[e.side]}) โดย ${e.by}` : e.kind === 'mori' ? `${bk(e.at)} โมริริน ${({ quote: 'ส่งใบเสนอราคา', confirm: 'คอนเฟิร์ม', po: 'ส่ง PO', done: 'ดำเนินการแล้ว' })[e.action] || ''} ${e.item || ''} โดย ${e.by}` : e.kind === 'cancel' ? `${bk(e.at)} ${e.action === 'request' ? 'ยกเลิกงาน' : 'รับทราบการยกเลิก (' + SIDE_LABEL[e.side] + ')'} โดย ${e.by}${e.reason ? ': ' + e.reason : ''}` : e.kind === 'unlock' ? `${bk(e.at)} ${({ request: 'ขอปลดล็อก', approve: 'อนุมัติการแก้ไข', reject: 'ไม่อนุมัติการแก้ไข', relock: 'ล็อกกลับ', cancel: 'ยกเลิกคำขอ' })[e.action] || ''}${e.side ? ' (' + SIDE_LABEL[e.side] + ')' : ''} โดย ${e.by}` : `${bk(e.at)} แก้โดย ${e.by}${e.approved_by ? ' (อนุมัติโดย ' + e.approved_by + ')' : ''}: ${(e.changes || []).map(c => c.from === undefined ? `${c.field} ${c.to}` : `${c.field} จาก "${c.from ?? ''}" เป็น "${c.to ?? ''}"`).join('; ')}`).join('\n'),
       'งบรวม (บาท)': budget(r).total, 'เงินคืน (บาท)': budget(r).refund, 'งบสุทธิ (บาท)': budget(r).net,
       'การคืนของ': returnsOf(r.id).map(t => `${rtNo(t.id)} ${t.status === 'received' ? 'รับคืนแล้ว' : 'รอรับคืน'}: ${(t.items || []).map(x => `${x.text} ${x.qty} ${x.unit || ''}`.trim()).join(', ')}${t.refund_amount != null ? `, เงินคืน ${fmtB(t.refund_amount)} บาท` : ''}`).join('\n'),
       'จำนวนไฟล์': (r.files || []).length, 'ชื่อไฟล์': (r.files || []).map(f => f.name).join(', '),
@@ -1707,6 +1844,11 @@ const A = {
   unlockReject: async (el, id) => { if (!confirm('ไม่อนุมัติคำขอแก้ไขรายการ' + SIDE_LABEL[el.dataset.side] + '?')) return; if (await patch(id, { unlock: { action: 'reject', side: el.dataset.side } }, 'ไม่อนุมัติคำขอแล้ว')) openDetail(id, true); },
   unlockCancel: async (el, id) => { if (await patch(id, { unlock: { action: 'cancel' } }, 'ยกเลิกคำขอปลดล็อกแล้ว')) openDetail(id, true); },
   relock: async (el, id) => { if (!confirm('ล็อกรายการ' + SIDE_LABEL[el.dataset.side] + 'กลับ? ผู้สั่งจะแก้ส่วนนี้ไม่ได้จนกว่าจะขอใหม่')) return; if (await patch(id, { unlock: { action: 'relock', side: el.dataset.side } }, 'ล็อกกลับแล้ว')) openDetail(id, true); },
+  moriPanel: (el, id) => openMoriPanel(id, +el.dataset.i),
+  moriConfirm: async (el, id) => { if (confirm('คอนเฟิร์มใบเสนอราคานี้?')) await moriSet(id, +el.dataset.i, { confirm: {} }, 'คอนเฟิร์มแล้ว แจ้งจัดซื้อให้ออกใบ PO แล้ว'); },
+  moriDone: async (el, id) => { if (confirm('ยืนยันว่าดำเนินการรายการนี้เสร็จแล้ว?')) await moriSet(id, +el.dataset.i, { bought: true }, 'บันทึกดำเนินการแล้ว'); },
+  cancelForm: (el, id) => openCancelForm(id),
+  cancelAck: async (el, id) => { if (await patch(id, { cancel: { action: 'ack', side: el.dataset.side } }, 'รับทราบการยกเลิกแล้ว')) openDetail(id); },
   linePanel: (el, id) => openLinePanel(id, el.dataset.g, +el.dataset.i),
   lineUndo: async (el, id) => {
     if (!confirm('ยกเลิกสถานะดำเนินการแล้วของบรรทัดนี้? ราคาและใบเสร็จของบรรทัดนี้จะถูกนำออก')) return;
