@@ -1061,7 +1061,7 @@ function openCreate() {
     <div class="f"><span class="lbl">สาขาของงานนี้</span><div class="seg">${CONFIG.SITES.map(x => `<label><input type="radio" name="site" value="${esc(x)}" required ${S.me.branch === x ? 'checked' : ''}><span>${esc(x)}</span></label>`).join('')}</div></div>
     <div class="grid2" style="margin-top:0">
       <label class="f"><span>ชื่องาน</span><input class="inp" name="title" required maxlength="200"></label>
-      <label class="f"><span>วันที่จัดงาน (ถ้ามี)</span><input class="inp" type="date" name="ev"></label>
+      <label class="f"><span>วันที่จัดงาน (ถ้ามี)</span><input class="inp" type="date" name="ev" min="${todayYMD()}"></label>
     </div>
     <label class="f"><span>แผนก</span><input class="inp" name="b" required maxlength="100" value="${esc(S.me.dept || '')}"></label>
     ${CONFIG.ITEM_GROUPS.map(([k, l]) => linesBlock(k, l)).join('')}
@@ -1099,6 +1099,7 @@ async function submitCreate(e) {
   if (!count) return toast('กรอกรายการจัดซื้อหรือโมริรินอย่างน้อย 1 บรรทัด', 'err');
   if (missing) return toast(`ใส่วันที่ต้องการใช้ให้ครบทุกบรรทัด (ขาด ${missing} บรรทัด)`, 'err');
   if (earliest < todayYMD()) return toast('วันที่ต้องการใช้ต้องไม่ใช่วันที่ผ่านมาแล้ว', 'err');
+  if (f.ev.value && f.ev.value < todayYMD()) return toast('วันที่จัดงานต้องไม่ใช่วันที่ผ่านมาแล้ว', 'err');
   btn.disabled = true; btn.textContent = 'กำลังส่ง...';
   let files = [];
   try {
@@ -1383,7 +1384,7 @@ function editFormHtml(r, mode) {
     <div class="f"><span class="lbl">สาขา</span><select class="inp" id="e_site">${CONFIG.SITES.map(x => `<option ${r.site === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}${r.site && !CONFIG.SITES.includes(r.site) ? `<option selected>${esc(r.site)}</option>` : ''}</select></div>
     <div class="grid2">
       <label class="f"><span>ชื่องาน</span><input class="inp" id="e_title" value="${esc(r.title)}"></label>
-      <label class="f"><span>วันที่จัดงาน (ถ้ามี)</span><input class="inp" type="date" id="e_ev" value="${esc(r.event_date || '')}"></label>
+      <label class="f"><span>วันที่จัดงาน (ถ้ามี)</span><input class="inp" type="date" id="e_ev" value="${esc(r.event_date || '')}" min="${r.event_date && r.event_date < todayYMD() ? r.event_date : todayYMD()}"></label>
     </div>
     <label class="f"><span>แผนก</span><input class="inp" id="e_b" value="${esc(r.branch)}"></label>
     <div id="e_items">${CONFIG.ITEM_GROUPS.map(([k, l]) => linesBlock(k, l, itemsOf(r)[k], owner, owner && !okSides.includes(k))).join('')}</div>
@@ -1816,6 +1817,8 @@ const A = {
     const { items, count, missing, earliest } = readLines($('#e_items'));
     if (!count) return toast('ต้องมีรายการอย่างน้อย 1 บรรทัด', 'err');
     if (missing) return toast('ใส่วันที่ต้องการใช้ให้ครบทุกบรรทัด', 'err');
+    const ev = $('#e_ev').value;
+    if (ev && ev !== (r.event_date || '') && ev < todayYMD()) return toast('วันที่จัดงานต้องไม่ใช่วันที่ผ่านมาแล้ว', 'err');
     const reason = $('#e_reason').value.trim();
     const picked = owner ? S.pendingFiles : [];
     el.disabled = true; el.textContent = 'กำลังบันทึก...';
