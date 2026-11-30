@@ -1255,7 +1255,7 @@ function openDetail(id, keepVendors) {
       const lbl = { request: 'ขอปลดล็อกเพื่อแก้ไข' + (e.sides ? ' (' + e.sides.map(x => SIDE_LABEL[x]).join(', ') + ')' : ''), approve: 'อนุมัติการแก้ไข' + sd, reject: 'ไม่อนุมัติการแก้ไข' + sd, relock: 'ล็อกกลับ' + sd, cancel: 'ยกเลิกคำขอปลดล็อก' }[e.action] || 'ปลดล็อก';
       return `<div class="h ${e.action === 'approve' ? 'ack' : 'unl'}">${lbl} โดย <b>${esc(e.by)}</b> ${t}${e.reason ? `<div>เหตุผล: ${esc(e.reason)}</div>` : ''}</div>`;
     }
-    if (e.kind === 'mori') return `<div class="h ${e.action === 'done' || e.action === 'confirm' ? 'ack' : 'unl'}">${({ quote: 'ส่งใบเสนอราคา', revise: 'ขอแก้ใบเสนอราคา', confirm: 'คอนเฟิร์มใบเสนอราคา', po: 'ส่งใบ PO', done: 'ดำเนินการแล้ว' })[e.action] || ''} (โมริริน: ${esc(e.item || '')}${e.price != null ? ', ' + fmtB(e.price) + ' บาท' : ''}) โดย <b>${esc(e.by)}</b> ${t}${e.reason ? `<div>เหตุผล: ${esc(e.reason)}</div>` : ''}</div>`;
+    if (e.kind === 'mori') return `<div class="h ${e.action === 'done' || e.action === 'confirm' ? 'ack' : 'unl'}">${({ quote: 'ส่งใบเสนอราคา', revise: 'ขอแก้ใบเสนอราคา', legacy: 'แก้ไขข้อมูลระบบเดิม', confirm: 'คอนเฟิร์มใบเสนอราคา', po: 'ส่งใบ PO', done: 'ดำเนินการแล้ว' })[e.action] || ''} (โมริริน: ${esc(e.item || '')}${e.price != null ? ', ' + fmtB(e.price) + ' บาท' : ''}) โดย <b>${esc(e.by)}</b> ${t}${e.reason ? `<div>เหตุผล: ${esc(e.reason)}</div>` : ''}</div>`;
     if (e.kind === 'cancel') return `<div class="h edit">${e.action === 'request' ? 'ยกเลิกงาน' : 'รับทราบการยกเลิก' + sd} โดย <b>${esc(e.by)}</b> ${t}${e.reason ? `<div>เหตุผล: ${esc(e.reason)}</div>` : ''}</div>`;
     return `<div class="h edit">แก้ไขโดย <b>${esc(e.by)}</b>${e.role ? ' (' + esc(e.role) + ')' : ''} ${t}${e.approved_by ? `<div>อนุมัติการแก้ไขโดย <b>${esc(e.approved_by)}</b></div>` : ''}${e.reason ? `<div>เหตุผล: ${esc(e.reason)}</div>` : ''}<ul>${(e.changes || []).map(c => `<li class="chg">${changeLine(c)}</li>`).join('')}</ul></div>`;
   };
@@ -1318,6 +1318,55 @@ function moriLineHtml(r, x, i, due) {
     : `<div class="mstep">${['quoted', 'confirmed', 'po'].map((k, j) => `<span class="${['quoted', 'confirmed', 'po'].indexOf(st) >= j ? 'on' : ''}">${['เสนอราคา', 'คอนเฟิร์ม', 'ส่ง PO'][j]}</span>`).join('')} <b>${fmtB(x.quote?.price)}</b> บาท</div>`;
   return `<li class="${x.bought ? 'bought' : ''}"><div class="lirow"><span class="it">${esc(x.text)}</span><span class="note">ต้องการ ${fmtD(x.date)}${due}</span>${btn}</div>${info}</li>`;
 }
+const legacyEditable = (r, x) => !!x.quote?.legacy && !x.confirm && !r.deleted_at && (isMori() || isAdmin()) && (r.status !== 'closed' || isAdmin());
+function openLegacyEdit(id, i) {
+  const r = S.rows.find(x => x.id === id); if (!r) return;
+  const x = mLines(r)[i]; if (!x || !legacyEditable(r, x)) return;
+  const L = { a: [...(x.quote.files || [])], r: [...(x.receipts || [])], na: [], nr: [], del: [] };
+  const box = (k, nk, title) => `<div class="f"><span class="lbl">${title}</span>
+      ${L[k].map((f, j) => `<div class="file"><div class="fn"><b>${esc(f.name)}</b><small>${fmtSize(f.size || 0)}</small></div><button type="button" class="btn sm" data-act="file" data-path="${esc(f.path)}">เปิด</button><button type="button" class="btn sm danger" data-lg="del" data-k="${k}" data-j="${j}">ลบ</button></div>`).join('')}
+      ${L[nk].map((f, j) => `<div class="file"><div class="fn"><b>${esc(f.name)}</b><small>${fmtSize(f.size)} (ไฟล์ใหม่)</small></div><button type="button" class="btn sm" data-lg="del" data-k="${nk}" data-j="${j}">เอาออก</button></div>`).join('')}
+      ${!L[k].length && !L[nk].length ? '<div class="note">ยังไม่มีไฟล์</div>' : ''}
+      <label class="btn sm" style="cursor:pointer;margin-top:4px">+ แนบไฟล์<input type="file" multiple class="hidden" data-lg="add" data-k="${nk}" accept="image/*,.pdf"></label></div>`;
+  const draw = () => { $('#lgFiles').innerHTML = box('a', 'na', 'ไฟล์แนบ') + box('r', 'nr', 'ใบเสร็จ'); };
+  openModal(`
+  <div class="sh-h"><div><span class="prno">${pr(r.id)} โมริริน (ระบบเดิม)</span><h2>${esc(x.text)}</h2></div><button class="x" data-act="close" aria-label="ปิด">✕</button></div>
+  <form class="sh-b" id="lgf">
+    <label class="f"><span>ราคา (บาท)</span><input class="inp" name="price" type="number" min="0" step="0.01" inputmode="decimal" required value="${x.quote.price ?? x.price ?? ''}"></label>
+    <div id="lgFiles"></div>
+    <p class="note">ไฟล์ที่กดลบจะหายจากรายการนี้หลังกดบันทึก</p>
+    <div class="foot"><button type="button" class="btn" data-act="moriPanel" data-id="${r.id}" data-i="${i}">ย้อนกลับ</button><button class="btn primary" id="lgBtn">บันทึก</button></div>
+  </form>`);
+  draw();
+  const f = $('#lgf');
+  f.addEventListener('click', e => {
+    const b = e.target.closest('[data-lg="del"]'); if (!b) return;
+    const [f2] = L[b.dataset.k].splice(+b.dataset.j, 1); if (b.dataset.k.length === 1) L.del.push(f2); draw();
+  });
+  f.addEventListener('change', e => {
+    const inp = e.target.closest('[data-lg="add"]'); if (!inp) return;
+    for (const fl of inp.files) { if (fl.size > CONFIG.MAX_FILE_MB * 1048576) { toast(`${fl.name} ใหญ่เกิน ${CONFIG.MAX_FILE_MB} MB`, 'err'); continue; } L[inp.dataset.k].push(fl); }
+    draw();
+  });
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const price = parseFloat(f.price.value); if (!(price >= 0)) return toast('ใส่ราคา', 'err');
+    const btn = $('#lgBtn'); btn.disabled = true; btn.textContent = 'กำลังบันทึก...';
+    let upA = [], upR = [];
+    try {
+      upA = await uploadFiles(L.na); upR = await uploadFiles(L.nr);
+      const arr = mLines(r).map(o => ({ ...o }));
+      arr[i].quote = { ...x.quote, price, files: [...L.a, ...upA], legacy: true };
+      arr[i].receipts = [...L.r, ...upR];
+      if (await patch(id, { items: { ...(r.items || {}), moririn: arr } }, 'บันทึกการแก้ไขแล้ว')) {
+        if (L.del.length) sb.storage.from(CONFIG.BUCKET).remove(L.del.map(z => z.path)).catch(() => {});
+        openMoriPanel(id, i); return;
+      }
+    } catch (x2) { toast(x2.message, 'err'); }
+    const up = [...upA, ...upR]; if (up.length) sb.storage.from(CONFIG.BUCKET).remove(up.map(z => z.path)).catch(() => {});
+    btn.disabled = false; btn.textContent = 'บันทึก';
+  };
+}
 function moriFilesBlock(title, obj) {
   if (!obj) return '';
   return `<div class="sec"><h4>${title}</h4>${obj.price != null ? `<div>ราคา <b>${fmtB(obj.price)}</b> บาท</div>` : ''}${(obj.files || []).map(fileRow).join('')}
@@ -1346,8 +1395,9 @@ function openMoriPanel(id, i) {
   <div class="sh-h"><div><span class="prno">${pr(r.id)} โมริริน</span><h2>${esc(x.text)}</h2></div><button class="x" data-act="close" aria-label="ปิด">✕</button></div>
   <div class="sh-b">
     <p class="note" style="margin-top:0">ต้องการ ${fmtD(x.date)}, สถานะ <b>${M_STAGE[st]}</b></p>
-    ${st !== 'none' && !(live1 && isMori() && (st === 'quoted' || st === 'revise')) ? moriFilesBlock(x.quote?.legacy ? 'ราคาและไฟล์แนบ (บันทึกจากระบบเดิม)' : 'ใบเสนอราคา' + (st === 'revise' ? ' (ฉบับที่ขอแก้)' : ''), x.quote) : ''}
-    ${(x.receipts || []).length ? `<div class="sec"><h4>ไฟล์แนบ (บันทึกจากระบบเดิม)</h4>${x.receipts.map(fileRow).join('')}</div>` : ''}
+    ${st !== 'none' && !(live1 && isMori() && (st === 'quoted' || st === 'revise')) ? moriFilesBlock(x.quote?.legacy ? 'ราคาและไฟล์แนบ (ระบบเดิม)' : 'ใบเสนอราคา' + (st === 'revise' ? ' (ฉบับที่ขอแก้)' : ''), x.quote) : ''}
+    ${(x.receipts || []).length ? `<div class="sec"><h4>ใบเสร็จ${x.quote?.legacy ? '' : ' (บันทึกจากระบบเดิม)'}</h4>${x.receipts.map(fileRow).join('')}</div>` : ''}
+    ${legacyEditable(r, x) ? `<div class="foot" style="justify-content:flex-start;margin-top:4px"><button class="btn primary sm" data-act="legacyEdit" data-id="${r.id}" data-i="${i}">✎ แก้ไขราคา ไฟล์แนบ ใบเสร็จ</button></div>` : ''}
     ${st === 'revise' && !(live1 && isMori()) ? `<div class="alert"><b>ขอแก้ใบเสนอราคาแล้ว</b>${esc(x.revise.reason)}<div class="note" style="color:inherit">โดย ${esc(x.revise.by)} ${fmtDT(x.revise.at)}</div></div>` : ''}
     ${x.confirm ? `<div class="sec"><h4>คอนเฟิร์มแล้ว</h4><div class="note">โดย ${esc(x.confirm.by)} ${fmtDT(x.confirm.at)}</div></div>` : ''}
     ${moriFilesBlock('ใบ PO', x.po)}
@@ -1835,7 +1885,7 @@ async function exportExcel() {
       'เรียบร้อยโดย': r.completed_by || '', 'เวลาเรียบร้อย': bk(r.completed_at), 'จบงานโดย': r.closed_by || '', 'เวลาจบงาน': bk(r.closed_at),
       'แก้ไขแล้ว (ครั้ง)': (r.edit_log || []).filter(e => e.kind === 'edit').length,
       'การแก้ไขรอยืนยัน': flagSides(r).map(x => SIDE_LABEL[x]).join(', '),
-      'ประวัติการแก้ไข': (r.edit_log || []).map(e => e.kind === 'ack' ? `${bk(e.at)} รับทราบการแก้ไข${e.side ? ' (' + SIDE_LABEL[e.side] + ')' : ''} โดย ${e.by}` : e.kind === 'ack_side' ? `${bk(e.at)} รับทราบงาน (${SIDE_LABEL[e.side]}) โดย ${e.by}` : e.kind === 'mori' ? `${bk(e.at)} โมริริน ${({ quote: 'ส่งใบเสนอราคา', revise: 'ขอแก้ใบเสนอราคา', confirm: 'คอนเฟิร์ม', po: 'ส่ง PO', done: 'ดำเนินการแล้ว' })[e.action] || ''} ${e.item || ''} โดย ${e.by}` : e.kind === 'cancel' ? `${bk(e.at)} ${e.action === 'request' ? 'ยกเลิกงาน' : 'รับทราบการยกเลิก (' + SIDE_LABEL[e.side] + ')'} โดย ${e.by}${e.reason ? ': ' + e.reason : ''}` : e.kind === 'unlock' ? `${bk(e.at)} ${({ request: 'ขอปลดล็อก', approve: 'อนุมัติการแก้ไข', reject: 'ไม่อนุมัติการแก้ไข', relock: 'ล็อกกลับ', cancel: 'ยกเลิกคำขอ' })[e.action] || ''}${e.side ? ' (' + SIDE_LABEL[e.side] + ')' : ''} โดย ${e.by}` : `${bk(e.at)} แก้โดย ${e.by}${e.approved_by ? ' (อนุมัติโดย ' + e.approved_by + ')' : ''}: ${(e.changes || []).map(c => c.from === undefined ? `${c.field} ${c.to}` : `${c.field} จาก "${c.from ?? ''}" เป็น "${c.to ?? ''}"`).join('; ')}`).join('\n'),
+      'ประวัติการแก้ไข': (r.edit_log || []).map(e => e.kind === 'ack' ? `${bk(e.at)} รับทราบการแก้ไข${e.side ? ' (' + SIDE_LABEL[e.side] + ')' : ''} โดย ${e.by}` : e.kind === 'ack_side' ? `${bk(e.at)} รับทราบงาน (${SIDE_LABEL[e.side]}) โดย ${e.by}` : e.kind === 'mori' ? `${bk(e.at)} โมริริน ${({ quote: 'ส่งใบเสนอราคา', revise: 'ขอแก้ใบเสนอราคา', legacy: 'แก้ไขข้อมูลระบบเดิม', confirm: 'คอนเฟิร์ม', po: 'ส่ง PO', done: 'ดำเนินการแล้ว' })[e.action] || ''} ${e.item || ''} โดย ${e.by}` : e.kind === 'cancel' ? `${bk(e.at)} ${e.action === 'request' ? 'ยกเลิกงาน' : 'รับทราบการยกเลิก (' + SIDE_LABEL[e.side] + ')'} โดย ${e.by}${e.reason ? ': ' + e.reason : ''}` : e.kind === 'unlock' ? `${bk(e.at)} ${({ request: 'ขอปลดล็อก', approve: 'อนุมัติการแก้ไข', reject: 'ไม่อนุมัติการแก้ไข', relock: 'ล็อกกลับ', cancel: 'ยกเลิกคำขอ' })[e.action] || ''}${e.side ? ' (' + SIDE_LABEL[e.side] + ')' : ''} โดย ${e.by}` : `${bk(e.at)} แก้โดย ${e.by}${e.approved_by ? ' (อนุมัติโดย ' + e.approved_by + ')' : ''}: ${(e.changes || []).map(c => c.from === undefined ? `${c.field} ${c.to}` : `${c.field} จาก "${c.from ?? ''}" เป็น "${c.to ?? ''}"`).join('; ')}`).join('\n'),
       'งบรวม (บาท)': budget(r).total, 'เงินคืน (บาท)': budget(r).refund, 'งบสุทธิ (บาท)': budget(r).net,
       'การคืนของ': returnsOf(r.id).map(t => `${rtNo(t.id)} ${t.status === 'received' ? 'รับคืนแล้ว' : 'รอรับคืน'}: ${(t.items || []).map(x => `${x.text} ${x.qty} ${x.unit || ''}`.trim()).join(', ')}${t.refund_amount != null ? `, เงินคืน ${fmtB(t.refund_amount)} บาท` : ''}`).join('\n'),
       'จำนวนไฟล์': (r.files || []).length, 'ชื่อไฟล์': (r.files || []).map(f => f.name).join(', '),
@@ -1873,6 +1923,7 @@ const A = {
   unlockCancel: async (el, id) => { if (await patch(id, { unlock: { action: 'cancel' } }, 'ยกเลิกคำขอปลดล็อกแล้ว')) openDetail(id, true); },
   relock: async (el, id) => { if (!confirm('ล็อกรายการ' + SIDE_LABEL[el.dataset.side] + 'กลับ? ผู้สั่งจะแก้ส่วนนี้ไม่ได้จนกว่าจะขอใหม่')) return; if (await patch(id, { unlock: { action: 'relock', side: el.dataset.side } }, 'ล็อกกลับแล้ว')) openDetail(id, true); },
   moriPanel: (el, id) => openMoriPanel(id, +el.dataset.i),
+  legacyEdit: (el, id) => openLegacyEdit(id, +el.dataset.i),
   addFilesSide: (el, id) => { const f = S.addFilesTmp || []; S.addFilesTmp = null; el.closest('.sidepick').querySelectorAll('button').forEach(b => b.disabled = true); el.textContent = 'กำลังอัปโหลด...'; adminAddFiles(id, f, el.dataset.side); },
   moriRevise: (el, id) => {
     const i = +el.dataset.i, r = S.rows.find(x => x.id === id), x = mLines(r)[i];
