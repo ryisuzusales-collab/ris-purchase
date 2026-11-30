@@ -319,6 +319,7 @@ const CONFIG = {
 };
 
 /* ======================= ตัวช่วย ======================= */
+const APP_VER = '20';   // เลขรุ่นของหน้าเว็บ ใช้เช็กว่าเบราว์เซอร์โหลดไฟล์ล่าสุดแล้ว
 const TZ = 'Asia/Bangkok';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -784,7 +785,7 @@ function renderShell() {
   $('#app').innerHTML = `
   <header class="top"><div class="wrap">
     <span id="rtDot" class="rtdot wait" title="กำลังเชื่อมต่อ..."></span>
-    <div class="brand">ระบบรับใบงาน_จัดซื้อ</div>
+    <div class="brand">ระบบรับใบงาน_จัดซื้อ <small style="font-weight:400;opacity:.6;font-size:11px">v${APP_VER}</small></div>
     <div class="who"><b>${esc(S.me.full_name || S.me.username)}</b>${ROLE[S.me.role]}${S.me.branch ? ' / ' + esc(S.me.branch) : ''}</div>
     ${canNotif ? `<button class="iconbtn" data-act="notif" title="เปิดการแจ้งเตือนบนเครื่องนี้">เปิดแจ้งเตือน</button>` : ''}
     ${isStaff() ? `<button class="iconbtn bell" data-act="gonew" title="งานใหม่และงานที่มีการแก้ไข รอรับทราบ">🔔<span class="n hidden" id="bellN"></span></button>` : ''}
@@ -1312,6 +1313,8 @@ function moriLineHtml(r, x, i, due) {
   let btn = '';
   if (st === 'none') { if (live1 && isMori()) btn = `<button class="btn sm ok" data-act="moriPanel" data-id="${r.id}" data-i="${i}">ส่งใบเสนอราคา</button>`; }
   else if (canView) btn = `<button class="btn sm ${live1 && mActor(r, st) ? (st === 'po' ? 'ok' : 'primary') : ''}" data-act="moriPanel" data-id="${r.id}" data-i="${i}">${st === 'done' ? 'ดูรายละเอียด' : M_STAGE[st]}</button>`;
+  // แนบไฟล์ใบเสนอราคาผิด: แก้ได้ก่อนผู้สั่งคอนเฟิร์ม
+  if (live1 && isMori() && (st === 'quoted' || st === 'revise')) btn += `<button class="btn sm" data-act="moriPanel" data-id="${r.id}" data-i="${i}">✎ แก้ไขไฟล์</button>`;
   const info = st === 'done' ? `<div class="doneinfo">✓ ดำเนินการแล้ว, ราคา <b>${fmtB(x.price)}</b> บาท${x.bought_by ? ` <span class="note">(${esc(x.bought_by)})</span>` : ''}</div>`
     : st === 'none' ? `<div class="note">รอเจ้าหน้าที่โมริรินส่งใบเสนอราคา</div>`
     : st === 'revise' ? `<div class="note" style="color:var(--amber)">ขอแก้ใบเสนอราคา: ${esc(x.revise.reason)}</div>`
@@ -1380,7 +1383,7 @@ function openMoriPanel(id, i) {
   let act = '';
   if (live1 && isMori() && (st === 'none' || st === 'quoted' || st === 'revise')) act = `${st === 'revise' ? `<div class="alert"><b>ผู้สั่งขอแก้ใบเสนอราคา</b>${esc(x.revise.reason)}<div class="note" style="color:inherit">โดย ${esc(x.revise.by)} ${fmtDT(x.revise.at)}</div></div>` : ''}<form id="mf">
       <label class="f"><span>ราคา (บาท)</span><input class="inp" name="price" type="number" min="0" step="0.01" inputmode="decimal" required value="${x.quote?.price ?? ''}"></label>
-      <div class="f"><span class="lbl">ไฟล์ใบเสนอราคา</span>${(x.quote?.files || []).map(fileRow).join('')}${fileAdder('+ แนบไฟล์', 'image/*,.pdf')}<div id="flist"></div></div>
+      <div class="f"><span class="lbl">ไฟล์ใบเสนอราคา${x.quote ? ' (กดลบไฟล์ที่แนบผิดได้)' : ''}</span><div id="qold"></div>${fileAdder('+ แนบไฟล์', 'image/*,.pdf')}<div id="flist"></div></div>
       <div class="foot"><button type="button" class="btn" data-act="open" data-id="${r.id}">ย้อนกลับ</button><button class="btn primary" id="mfBtn">ยืนยันเสนอราคา</button></div></form>`;
   else if (live1 && st === 'quoted' && (isMine(r) || isAdmin())) act = `<div class="callout">ตรวจราคาและไฟล์ใบเสนอราคา ถ้าถูกต้องกดคอนเฟิร์ม จากนั้นจัดซื้อจะออกใบ PO ให้${isAdmin() && !isMine(r) ? ' (คุณกดแทนผู้สั่งในฐานะแอดมิน)' : ''}</div>
       <div class="foot"><button type="button" class="btn" data-act="open" data-id="${r.id}">ย้อนกลับ</button><button class="btn" data-act="moriRevise" data-id="${r.id}" data-i="${i}">ขอแก้ใบเสนอราคา</button><button class="btn ok" data-act="moriConfirm" data-id="${r.id}" data-i="${i}">คอนเฟิร์ม</button></div>`;
@@ -1406,12 +1409,16 @@ function openMoriPanel(id, i) {
   </div>`);
   const f = $('#mf'); if (!f) return;
   bindFileAdder();
+  const keep = [...(x.quote?.files || [])], dropped = [];
+  const drawOld = () => { const q = $('#qold'); if (q) q.innerHTML = keep.map((z, j) => `<div class="file"><div class="fn"><b>${esc(z.name)}</b><small>${fmtSize(z.size || 0)}${z.uploaded_at ? ' เมื่อ ' + fmtDT(z.uploaded_at) : ''}</small></div><button type="button" class="btn sm" data-act="file" data-path="${esc(z.path)}">เปิด</button><button type="button" class="btn sm danger" data-qdel="${j}">ลบ</button></div>`).join(''); };
+  drawOld();
+  f.addEventListener('click', e => { const b = e.target.closest('[data-qdel]'); if (!b) return; dropped.push(...keep.splice(+b.dataset.qdel, 1)); drawOld(); });
   f.onsubmit = async e => {
     e.preventDefault();
     const btn = $('#mfBtn'); const quote = st === 'none' || st === 'quoted' || st === 'revise';
     let price;
     if (quote) { price = parseFloat(f.price.value); if (!(price >= 0)) return toast('ใส่ราคา', 'err'); }
-    const old = quote ? (x.quote?.files || []) : [];
+    const old = quote ? keep : [];
     if (!old.length && !S.pendingFiles.length) return toast(quote ? 'แนบไฟล์ใบเสนอราคาอย่างน้อย 1 ไฟล์' : 'แนบใบ PO อย่างน้อย 1 ไฟล์', 'err');
     btn.disabled = true; btn.textContent = 'กำลังบันทึก...';
     let up = [];
@@ -1419,7 +1426,10 @@ function openMoriPanel(id, i) {
       up = await uploadFiles(S.pendingFiles);
       const arr = mLines(r).map(o => ({ ...o }));
       if (quote) { arr[i].quote = { price, files: [...old, ...up] }; delete arr[i].revise; } else arr[i].po = { files: up };
-      if (await patch(id, { items: { ...(r.items || {}), moririn: arr } }, quote ? 'ส่งใบเสนอราคาแล้ว รอผู้สั่งคอนเฟิร์ม' : 'ส่งใบ PO แล้ว')) { openDetail(id); return; }
+      if (await patch(id, { items: { ...(r.items || {}), moririn: arr } }, quote ? 'ส่งใบเสนอราคาแล้ว รอผู้สั่งคอนเฟิร์ม' : 'ส่งใบ PO แล้ว')) {
+        if (dropped.length) sb.storage.from(CONFIG.BUCKET).remove(dropped.map(z => z.path)).catch(() => {});
+        openDetail(id); return;
+      }
     } catch (x2) { toast(x2.message, 'err'); }
     if (up.length) sb.storage.from(CONFIG.BUCKET).remove(up.map(z => z.path)).catch(() => {});
     btn.disabled = false; btn.textContent = quote ? 'ยืนยันเสนอราคา' : 'ยืนยันส่ง PO';
