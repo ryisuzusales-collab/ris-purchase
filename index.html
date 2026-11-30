@@ -133,6 +133,9 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .file .fn{flex:1;min-width:0}
 .file .fn b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .file .fn small{color:var(--muted)}
+.fside{display:inline-block;font-size:11px;font-weight:600;border-radius:5px;padding:1px 7px;margin-left:6px;vertical-align:1px}
+.fside.purchase{background:var(--blue-bg);color:var(--blue)}.fside.moririn{background:var(--green-bg);color:var(--green)}
+.sidepick{display:grid;gap:8px;margin:12px 0}.sidepick .btn{justify-content:flex-start;text-align:left;padding:12px 14px}
 .vrow{display:grid;grid-template-columns:1.2fr 1fr 1.2fr auto auto;gap:6px;align-items:center;margin-bottom:6px}
 .inp{width:100%;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:8px 10px}
 textarea.inp{min-height:80px;resize:vertical}
@@ -507,7 +510,7 @@ const fileRow = f => `<div class="file"><div class="fn"><b>${esc(f.name)}</b><sm
 // ขนาดไฟล์ทั้งหมดของใบงาน: ไฟล์แนบ + ใบเสร็จรายบรรทัด + รูปของที่คืน + สลิปเงินคืน
 function fileGroups(r) {
   const att = r.files || [];
-  const rc = Object.values(itemsOf(r)).flat().flatMap(x => x.receipts || []);
+  const rc = Object.values(itemsOf(r)).flat().flatMap(x => [...(x.receipts || []), ...(x.quote?.files || []), ...(x.po?.files || [])]);
   const rets = returnsOf(r.id);
   const ret = rets.flatMap(t => t.files || []), slip = rets.flatMap(t => t.refund_slips || []);
   return { att, rc, ret, slip, all: [...att, ...rc, ...ret, ...slip] };
@@ -1208,7 +1211,7 @@ function openDetail(id, keepVendors) {
     ${budgetHtml(r)}
     ${r.detail ? `<div class="sec"><h4>รายละเอียด</h4><div class="box">${esc(r.detail)}</div></div>` : ''}`;
 
-  const files = (r.files || []).map(f => `<div class="file"><div class="fn"><b>${esc(f.name)}</b><small>${fmtSize(f.size || 0)}, แนบโดย ${esc(f.uploaded_by || '-')} เมื่อ ${fmtDT(f.uploaded_at)}</small></div><button class="btn sm" data-act="file" data-path="${esc(f.path)}">เปิด</button></div>`).join('') || '<p class="note">ไม่มีไฟล์แนบ</p>';
+  const files = (r.files || []).map(f => `<div class="file"><div class="fn"><b>${esc(f.name)}${f.side && SIDE_LABEL[f.side] ? `<span class="fside ${f.side}">${SIDE_LABEL[f.side]}</span>` : ''}</b><small>${fmtSize(f.size || 0)}, แนบโดย ${esc(f.uploaded_by || '-')} เมื่อ ${fmtDT(f.uploaded_at)}</small></div><button class="btn sm" data-act="file" data-path="${esc(f.path)}">เปิด</button></div>`).join('') || '<p class="note">ไม่มีไฟล์แนบ</p>';
 
   let vendorsHtml;
   if (staffCan && !isMori() && r.status === 'new') {
@@ -1292,7 +1295,7 @@ function openDetail(id, keepVendors) {
     ${alertHtml}
     ${info}
     <div class="sec"><h4>ไฟล์แนบ (${(r.files || []).length})</h4>${(() => { const g = fileGroups(r);
-      return `<div class="fsum">ใบงานนี้ใช้พื้นที่ไฟล์รวม <b>${fmtMB(sumBytes(g.all))}</b> (ไฟล์แนบ ${fmtMB(sumBytes(g.att))}, ใบเสร็จ ${fmtMB(sumBytes(g.rc))}, คืนของ ${fmtMB(sumBytes(g.ret) + sumBytes(g.slip))})</div>`; })()}${files}</div>
+      return `<div class="fsum">ใบงานนี้ใช้พื้นที่ไฟล์รวม <b>${fmtMB(sumBytes(g.all))}</b> (ไฟล์แนบ ${fmtMB(sumBytes(g.att))}, ใบเสร็จ/ใบเสนอราคา/PO ${fmtMB(sumBytes(g.rc))}, คืนของ ${fmtMB(sumBytes(g.ret) + sumBytes(g.slip))})</div>`; })()}${files}</div>
     <div class="sec"><h4>ร้านหรือบุคคลที่ต้องไปซื้อ / ติดต่อ</h4>${vendorsHtml}</div>
     ${returnsHtml(r)}
     ${histHtml}
@@ -1343,7 +1346,8 @@ function openMoriPanel(id, i) {
   <div class="sh-h"><div><span class="prno">${pr(r.id)} โมริริน</span><h2>${esc(x.text)}</h2></div><button class="x" data-act="close" aria-label="ปิด">✕</button></div>
   <div class="sh-b">
     <p class="note" style="margin-top:0">ต้องการ ${fmtD(x.date)}, สถานะ <b>${M_STAGE[st]}</b></p>
-    ${st !== 'none' && !(live1 && isMori() && (st === 'quoted' || st === 'revise')) ? moriFilesBlock('ใบเสนอราคา' + (st === 'revise' ? ' (ฉบับที่ขอแก้)' : ''), x.quote) : ''}
+    ${st !== 'none' && !(live1 && isMori() && (st === 'quoted' || st === 'revise')) ? moriFilesBlock(x.quote?.legacy ? 'ราคาและไฟล์แนบ (บันทึกจากระบบเดิม)' : 'ใบเสนอราคา' + (st === 'revise' ? ' (ฉบับที่ขอแก้)' : ''), x.quote) : ''}
+    ${(x.receipts || []).length ? `<div class="sec"><h4>ไฟล์แนบ (บันทึกจากระบบเดิม)</h4>${x.receipts.map(fileRow).join('')}</div>` : ''}
     ${st === 'revise' && !(live1 && isMori()) ? `<div class="alert"><b>ขอแก้ใบเสนอราคาแล้ว</b>${esc(x.revise.reason)}<div class="note" style="color:inherit">โดย ${esc(x.revise.by)} ${fmtDT(x.revise.at)}</div></div>` : ''}
     ${x.confirm ? `<div class="sec"><h4>คอนเฟิร์มแล้ว</h4><div class="note">โดย ${esc(x.confirm.by)} ${fmtDT(x.confirm.at)}</div></div>` : ''}
     ${moriFilesBlock('ใบ PO', x.po)}
@@ -1354,7 +1358,7 @@ function openMoriPanel(id, i) {
   bindFileAdder();
   f.onsubmit = async e => {
     e.preventDefault();
-    const btn = $('#mfBtn'); const quote = st === 'none' || st === 'quoted';
+    const btn = $('#mfBtn'); const quote = st === 'none' || st === 'quoted' || st === 'revise';
     let price;
     if (quote) { price = parseFloat(f.price.value); if (!(price >= 0)) return toast('ใส่ราคา', 'err'); }
     const old = quote ? (x.quote?.files || []) : [];
@@ -1762,10 +1766,31 @@ async function patch(id, fields, okMsg) {
   renderContent(); renderHeaderCounts();
   return data;
 }
-async function adminAddFiles(id, files) {
+async function adminAddFiles(id, files, side) {
   const r = S.rows.find(x => x.id === id);
+  files = files.filter(f => { if (f.size > CONFIG.MAX_FILE_MB * 1048576) { toast(`${f.name} ใหญ่เกิน ${CONFIG.MAX_FILE_MB} MB`, 'err'); return false; } return true; });
+  if (!files.length) return;
+  const gs = CONFIG.ITEM_GROUPS.map(([g]) => g).filter(g => hasG(r, g));
+  if (side === undefined && gs.length > 1) {
+    // ใบงานมีทั้งจัดซื้อและโมริริน: ให้เลือกว่าไฟล์เป็นของฝ่ายไหน จะได้เตือนเฉพาะฝ่ายที่เกี่ยวข้อง
+    S.addFilesTmp = files;
+    openModal(`
+    <div class="sh-h"><div><span class="prno">${pr(id)}</span><h2>แนบไฟล์เพิ่ม ${files.length} ไฟล์</h2></div><button class="x" data-act="close" aria-label="ปิด">✕</button></div>
+    <div class="sh-b">
+      <p style="margin-top:0">${files.map(f => esc(f.name)).join(', ')}</p>
+      <p class="note">ไฟล์นี้เกี่ยวกับงานของฝ่ายไหน ระบบจะแจ้งเตือนและให้ยืนยันเฉพาะฝ่ายที่เลือก</p>
+      <div class="sidepick">
+        <button class="btn" data-act="addFilesSide" data-id="${id}" data-side="purchase"><b>จัดซื้อ</b>&nbsp; เตือนเฉพาะเจ้าหน้าที่จัดซื้อ</button>
+        <button class="btn" data-act="addFilesSide" data-id="${id}" data-side="moririn"><b>โมริริน</b>&nbsp; เตือนเฉพาะเจ้าหน้าที่โมริริน</button>
+        <button class="btn" data-act="addFilesSide" data-id="${id}" data-side=""><b>ทั้งสองฝ่าย</b>&nbsp; เตือนทั้งจัดซื้อและโมริริน</button>
+      </div>
+      <div class="foot"><button type="button" class="btn" data-act="open" data-id="${id}">ยกเลิก</button></div>
+    </div>`);
+    return;
+  }
+  if (side === undefined) side = gs[0] || '';
   try {
-    const up = await uploadFiles(files.filter(f => f.size <= CONFIG.MAX_FILE_MB * 1048576));
+    const up = (await uploadFiles(files)).map(f => side ? { ...f, side } : f);
     if (await patch(id, { files: [...(r.files || []), ...up] }, 'แนบไฟล์เพิ่มแล้ว')) openDetail(id);
   } catch (x) { toast(x.message, 'err'); }
 }
@@ -1848,6 +1873,7 @@ const A = {
   unlockCancel: async (el, id) => { if (await patch(id, { unlock: { action: 'cancel' } }, 'ยกเลิกคำขอปลดล็อกแล้ว')) openDetail(id, true); },
   relock: async (el, id) => { if (!confirm('ล็อกรายการ' + SIDE_LABEL[el.dataset.side] + 'กลับ? ผู้สั่งจะแก้ส่วนนี้ไม่ได้จนกว่าจะขอใหม่')) return; if (await patch(id, { unlock: { action: 'relock', side: el.dataset.side } }, 'ล็อกกลับแล้ว')) openDetail(id, true); },
   moriPanel: (el, id) => openMoriPanel(id, +el.dataset.i),
+  addFilesSide: (el, id) => { const f = S.addFilesTmp || []; S.addFilesTmp = null; el.closest('.sidepick').querySelectorAll('button').forEach(b => b.disabled = true); el.textContent = 'กำลังอัปโหลด...'; adminAddFiles(id, f, el.dataset.side); },
   moriRevise: (el, id) => {
     const i = +el.dataset.i, r = S.rows.find(x => x.id === id), x = mLines(r)[i];
     openModal(`
