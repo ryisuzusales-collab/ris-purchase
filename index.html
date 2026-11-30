@@ -423,7 +423,7 @@ const itemsOf = r => {
   return o;
 };
 const itemDates = r => [...new Set(Object.values(itemsOf(r)).flat().map(x => x.date).filter(Boolean))].sort();
-const itemLabel = x => `${x.text} (${fmtD(x.date)})${x.bought ? ' ✓ดำเนินการแล้ว' : x.po ? ' [ส่ง PO แล้ว]' : x.confirm ? ' [คอนเฟิร์มแล้ว]' : x.quote ? ' [เสนอราคาแล้ว]' : ''}${x.price != null ? ' ' + fmtB(x.price) + ' บาท' : ''}`;
+const itemLabel = x => `${x.text} (${fmtD(x.date)})${x.bought ? ' ✓ดำเนินการแล้ว' : x.po ? ' [ส่ง PO แล้ว]' : x.confirm ? ' [คอนเฟิร์มแล้ว]' : x.revise ? ' [ขอแก้ใบเสนอราคา]' : x.quote ? ' [เสนอราคาแล้ว]' : ''}${x.price != null ? ' ' + fmtB(x.price) + ' บาท' : ''}`;
 const itemProgress = r => { const a = Object.values(itemsOf(r)).flat(); return [a.filter(x => x.bought).length, a.length]; };
 function linesBlock(key, label, values, lockBought, lockAll) {
   if (lockAll) return `<div class="lines locked-g" data-g="${key}"><h4 class="lh">${label} <span class="note">(ไม่ได้ปลดล็อก)</span></h4>
@@ -437,7 +437,7 @@ function linesBlock(key, label, values, lockBought, lockAll) {
 const lineRow = (v = {}, locked, lockText = 'ดำเนินการแล้ว') => {
   if (locked) return `<div class="line locked" data-item="${esc(JSON.stringify(v))}"><span class="ln"></span>
     <span class="lro">${esc(v.text)}</span><span class="lro">${fmtD(v.date)}</span><span class="lock" title="แก้ไขหรือลบไม่ได้">🔒 ${lockText}</span></div>`;
-  const extra = {}; ['bought', 'bought_by', 'bought_at', 'price', 'receipts', 'quote', 'confirm', 'po'].forEach(k => { if (v[k] !== undefined) extra[k] = v[k]; });
+  const extra = {}; ['bought', 'bought_by', 'bought_at', 'price', 'receipts', 'quote', 'confirm', 'po', 'revise'].forEach(k => { if (v[k] !== undefined) extra[k] = v[k]; });
   return `<div class="line" data-extra="${esc(JSON.stringify(extra))}"><span class="ln"></span>
   <input class="inp lt" value="${esc(v.text || '')}" maxlength="300">
   <input class="inp ld" type="date" value="${esc(v.date || '')}" aria-label="วันที่ต้องการใช้">
@@ -471,7 +471,7 @@ document.addEventListener('keydown', e => {
   const row = e.target.closest('.line'); addLineAfter(row, row.parentElement);
 });
 const fmtB = n => Number(n || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const isDoneLine = x => !!(x.bought || x.price != null || (x.receipts || []).length || x.quote || x.confirm || x.po);
+const isDoneLine = x => !!(x.bought || x.price != null || (x.receipts || []).length || x.quote || x.confirm || x.po || x.revise);
 const lineUrl = v => /^https?:\/\//i.test(v) ? v : v.startsWith('@') ? 'https://line.me/R/ti/p/' + encodeURIComponent(v) : 'https://line.me/ti/p/~' + encodeURIComponent(v.replace(/^~/, ''));
 const isMori = () => S.me?.role === 'moririn';
 const hasG = (r, g) => (itemsOf(r)[g] || []).length > 0;
@@ -533,12 +533,12 @@ function startClock(label) {
   clearInterval(clockTimer2); tick(); clockTimer2 = setInterval(tick, 1000);
 }
 // ===== ขั้นตอนรายการโมริริน =====
-const mStage = x => x.bought ? 'done' : x.po ? 'po' : x.confirm ? 'confirmed' : x.quote ? 'quoted' : 'none';
-const M_STAGE = { none: 'รอใบเสนอราคา', quoted: 'รอคอนเฟิร์ม', confirmed: 'คอนเฟิร์มเรียบร้อย', po: 'ดำเนินการแล้ว', done: 'ดำเนินการแล้ว' };
-const mActor = (r, st) => st === 'none' || st === 'po' ? isMori() : st === 'quoted' ? (isMine(r) || isAdmin()) : st === 'confirmed' ? ['staff', 'admin'].includes(S.me?.role) : false;
+const mStage = x => x.bought ? 'done' : x.po ? 'po' : x.confirm ? 'confirmed' : x.revise ? 'revise' : x.quote ? 'quoted' : 'none';
+const M_STAGE = { none: 'รอใบเสนอราคา', revise: 'ขอแก้ใบเสนอราคา', quoted: 'รอคอนเฟิร์ม', confirmed: 'คอนเฟิร์มเรียบร้อย', po: 'ดำเนินการแล้ว', done: 'ดำเนินการแล้ว' };
+const mActor = (r, st) => st === 'none' || st === 'po' || st === 'revise' ? isMori() : st === 'quoted' ? (isMine(r) || isAdmin()) : st === 'confirmed' ? ['staff', 'admin'].includes(S.me?.role) : false;
 const mLines = r => (itemsOf(r).moririn || []);
 const mAttn = r => r.status === 'pending' && !r.deleted_at && !sideNeedsAck(r, 'moririn')
-  && mLines(r).some(x => { const st = mStage(x); return (st === 'po' && isMori()) || (st === 'confirmed' && ['staff', 'admin'].includes(S.me?.role)); });
+  && mLines(r).some(x => { const st = mStage(x); return ((st === 'po' || st === 'revise') && isMori()) || (st === 'confirmed' && ['staff', 'admin'].includes(S.me?.role)); });
 const mSummary = r => { const c = {}; mLines(r).forEach(x => { const st = mStage(x); if (st !== 'done' && st !== 'none') c[st] = (c[st] || 0) + 1; }); return c; };
 // ===== ยกเลิกงาน =====
 const cancelWaiting = r => isCancel(r) ? CONFIG.ITEM_GROUPS.map(([g]) => g).filter(g => hasG(r, g) && !(r.cancel?.ack || {})[g]) : [];
@@ -721,6 +721,7 @@ function subscribe() {
             notify('ยกเลิกงาน ' + pr(n.id), `${n.title}\nยกเลิกโดย ${e.by}: ${e.reason}`);
           if (e.kind !== 'mori') return;
           if (e.action === 'quote' && n.requester_id === S.me.id) notify('ใบเสนอราคารอคอนเฟิร์ม ' + pr(n.id), `${e.item}: ${fmtB(e.price)} บาท`);
+          if (e.action === 'revise' && isMori()) notify('ผู้สั่งขอแก้ใบเสนอราคา ' + pr(n.id), `${e.item}: ${e.reason}`);
           if (e.action === 'confirm' && ['staff', 'admin'].includes(S.me.role)) notify('คอนเฟิร์มแล้ว รอแนบ PO ' + pr(n.id), `โมริริน: ${e.item}`);
           if (e.action === 'po' && isMori()) notify('จัดซื้อส่งใบ PO แล้ว ' + pr(n.id), `โมริริน: ${e.item}`);
           if (e.action === 'done' && n.requester_id === S.me.id) notify('โมริรินดำเนินการแล้ว ' + pr(n.id), e.item);
@@ -914,7 +915,7 @@ const bkDay = iso => iso ? new Date(iso).toLocaleDateString('en-CA', { timeZone:
 const dueText = r => { const d = daysUntil(r.needed_date); return d < 0 ? `เลย ${-d} วัน` : d === 0 ? 'ใช้วันนี้' : `อีก ${d} วัน`; };
 function vendStat(r) {
   if (cancelWaiting(r).length) return ['ยกเลิก รอรับทราบ: ' + cancelWaiting(r).map(x => SIDE_LABEL[x]).join(', '), true];
-  { const c = mSummary(r); if (c.confirmed) return ['โมริริน: รอ PO', true]; if (c.quoted) return ['โมริริน: รอคอนเฟิร์ม', true]; if (c.po) return ['โมริริน: รอดำเนินการ', true]; }
+  { const c = mSummary(r); if (c.confirmed) return ['โมริริน: รอ PO', true]; if (c.quoted) return ['โมริริน: รอคอนเฟิร์ม', true]; if (c.revise) return ['โมริริน: ขอแก้ใบเสนอราคา', true]; if (c.po) return ['โมริริน: รอดำเนินการ', true]; }
   if (ulPending(r).length) return ['ขอปลดล็อก: ' + ulPending(r).map(x => SIDE_LABEL[x]).join(', '), true];
   if (ackWaiting(r).length) return ['รอรับทราบ: ' + ackWaiting(r).map(x => SIDE_LABEL[x]).join(', '), true];
   if (anyFlag(r)) return ['แก้ไข: ' + flagSides(r).map(x => SIDE_LABEL[x]).join(', '), true];
@@ -1251,7 +1252,7 @@ function openDetail(id, keepVendors) {
       const lbl = { request: 'ขอปลดล็อกเพื่อแก้ไข' + (e.sides ? ' (' + e.sides.map(x => SIDE_LABEL[x]).join(', ') + ')' : ''), approve: 'อนุมัติการแก้ไข' + sd, reject: 'ไม่อนุมัติการแก้ไข' + sd, relock: 'ล็อกกลับ' + sd, cancel: 'ยกเลิกคำขอปลดล็อก' }[e.action] || 'ปลดล็อก';
       return `<div class="h ${e.action === 'approve' ? 'ack' : 'unl'}">${lbl} โดย <b>${esc(e.by)}</b> ${t}${e.reason ? `<div>เหตุผล: ${esc(e.reason)}</div>` : ''}</div>`;
     }
-    if (e.kind === 'mori') return `<div class="h ${e.action === 'done' || e.action === 'confirm' ? 'ack' : 'unl'}">${({ quote: 'ส่งใบเสนอราคา', confirm: 'คอนเฟิร์มใบเสนอราคา', po: 'ส่งใบ PO', done: 'ดำเนินการแล้ว' })[e.action] || ''} (โมริริน: ${esc(e.item || '')}${e.price != null ? ', ' + fmtB(e.price) + ' บาท' : ''}) โดย <b>${esc(e.by)}</b> ${t}</div>`;
+    if (e.kind === 'mori') return `<div class="h ${e.action === 'done' || e.action === 'confirm' ? 'ack' : 'unl'}">${({ quote: 'ส่งใบเสนอราคา', revise: 'ขอแก้ใบเสนอราคา', confirm: 'คอนเฟิร์มใบเสนอราคา', po: 'ส่งใบ PO', done: 'ดำเนินการแล้ว' })[e.action] || ''} (โมริริน: ${esc(e.item || '')}${e.price != null ? ', ' + fmtB(e.price) + ' บาท' : ''}) โดย <b>${esc(e.by)}</b> ${t}${e.reason ? `<div>เหตุผล: ${esc(e.reason)}</div>` : ''}</div>`;
     if (e.kind === 'cancel') return `<div class="h edit">${e.action === 'request' ? 'ยกเลิกงาน' : 'รับทราบการยกเลิก' + sd} โดย <b>${esc(e.by)}</b> ${t}${e.reason ? `<div>เหตุผล: ${esc(e.reason)}</div>` : ''}</div>`;
     return `<div class="h edit">แก้ไขโดย <b>${esc(e.by)}</b>${e.role ? ' (' + esc(e.role) + ')' : ''} ${t}${e.approved_by ? `<div>อนุมัติการแก้ไขโดย <b>${esc(e.approved_by)}</b></div>` : ''}${e.reason ? `<div>เหตุผล: ${esc(e.reason)}</div>` : ''}<ul>${(e.changes || []).map(c => `<li class="chg">${changeLine(c)}</li>`).join('')}</ul></div>`;
   };
@@ -1310,6 +1311,7 @@ function moriLineHtml(r, x, i, due) {
   else if (canView) btn = `<button class="btn sm ${live1 && mActor(r, st) ? (st === 'po' ? 'ok' : 'primary') : ''}" data-act="moriPanel" data-id="${r.id}" data-i="${i}">${st === 'done' ? 'ดูรายละเอียด' : M_STAGE[st]}</button>`;
   const info = st === 'done' ? `<div class="doneinfo">✓ ดำเนินการแล้ว, ราคา <b>${fmtB(x.price)}</b> บาท${x.bought_by ? ` <span class="note">(${esc(x.bought_by)})</span>` : ''}</div>`
     : st === 'none' ? `<div class="note">รอเจ้าหน้าที่โมริรินส่งใบเสนอราคา</div>`
+    : st === 'revise' ? `<div class="note" style="color:var(--amber)">ขอแก้ใบเสนอราคา: ${esc(x.revise.reason)}</div>`
     : `<div class="mstep">${['quoted', 'confirmed', 'po'].map((k, j) => `<span class="${['quoted', 'confirmed', 'po'].indexOf(st) >= j ? 'on' : ''}">${['เสนอราคา', 'คอนเฟิร์ม', 'ส่ง PO'][j]}</span>`).join('')} <b>${fmtB(x.quote?.price)}</b> บาท</div>`;
   return `<li class="${x.bought ? 'bought' : ''}"><div class="lirow"><span class="it">${esc(x.text)}</span><span class="note">ต้องการ ${fmtD(x.date)}${due}</span>${btn}</div>${info}</li>`;
 }
@@ -1324,24 +1326,25 @@ function openMoriPanel(id, i) {
   const st = mStage(x), live1 = r.status === 'pending' && !r.deleted_at && !sideNeedsAck(r, 'moririn');
   S.pendingFiles = [];
   let act = '';
-  if (live1 && isMori() && (st === 'none' || st === 'quoted')) act = `<form id="mf">
+  if (live1 && isMori() && (st === 'none' || st === 'quoted' || st === 'revise')) act = `${st === 'revise' ? `<div class="alert"><b>ผู้สั่งขอแก้ใบเสนอราคา</b>${esc(x.revise.reason)}<div class="note" style="color:inherit">โดย ${esc(x.revise.by)} ${fmtDT(x.revise.at)}</div></div>` : ''}<form id="mf">
       <label class="f"><span>ราคา (บาท)</span><input class="inp" name="price" type="number" min="0" step="0.01" inputmode="decimal" required value="${x.quote?.price ?? ''}"></label>
       <div class="f"><span class="lbl">ไฟล์ใบเสนอราคา</span>${(x.quote?.files || []).map(fileRow).join('')}${fileAdder('+ แนบไฟล์', 'image/*,.pdf')}<div id="flist"></div></div>
       <div class="foot"><button type="button" class="btn" data-act="open" data-id="${r.id}">ย้อนกลับ</button><button class="btn primary" id="mfBtn">ยืนยันเสนอราคา</button></div></form>`;
   else if (live1 && st === 'quoted' && (isMine(r) || isAdmin())) act = `<div class="callout">ตรวจราคาและไฟล์ใบเสนอราคา ถ้าถูกต้องกดคอนเฟิร์ม จากนั้นจัดซื้อจะออกใบ PO ให้${isAdmin() && !isMine(r) ? ' (คุณกดแทนผู้สั่งในฐานะแอดมิน)' : ''}</div>
-      <div class="foot"><button type="button" class="btn" data-act="open" data-id="${r.id}">ย้อนกลับ</button><button class="btn ok" data-act="moriConfirm" data-id="${r.id}" data-i="${i}">คอนเฟิร์ม</button></div>`;
+      <div class="foot"><button type="button" class="btn" data-act="open" data-id="${r.id}">ย้อนกลับ</button><button class="btn" data-act="moriRevise" data-id="${r.id}" data-i="${i}">ขอแก้ใบเสนอราคา</button><button class="btn ok" data-act="moriConfirm" data-id="${r.id}" data-i="${i}">คอนเฟิร์ม</button></div>`;
   else if (live1 && st === 'confirmed' && ['staff', 'admin'].includes(S.me.role)) act = `<form id="mf">
       <div class="f"><span class="lbl">แนบใบ PO</span>${fileAdder('+ แนบ PO', 'image/*,.pdf')}<div id="flist"></div></div>
       <div class="foot"><button type="button" class="btn" data-act="open" data-id="${r.id}">ย้อนกลับ</button><button class="btn primary" id="mfBtn">ยืนยันส่ง PO</button></div></form>`;
   else if (live1 && st === 'po' && isMori()) act = `<div class="callout">เปิดดูใบ PO แล้วดำเนินงานตามใบ PO เมื่อเสร็จให้กดดำเนินการแล้ว</div>
       <div class="foot"><button type="button" class="btn" data-act="open" data-id="${r.id}">ย้อนกลับ</button><button class="btn ok" data-act="moriDone" data-id="${r.id}" data-i="${i}">ดำเนินการแล้ว</button></div>`;
-  else act = `<div class="note">${st === 'done' ? 'รายการนี้ดำเนินการแล้ว' : 'ขั้นตอนต่อไป: ' + ({ none: 'โมริรินส่งใบเสนอราคา', quoted: 'ผู้สั่งคอนเฟิร์มใบเสนอราคา', confirmed: 'จัดซื้อส่งใบ PO', po: 'โมริรินดำเนินการตามใบ PO' })[st]}</div>
+  else act = `<div class="note">${st === 'done' ? 'รายการนี้ดำเนินการแล้ว' : 'ขั้นตอนต่อไป: ' + ({ none: 'โมริรินส่งใบเสนอราคา', quoted: 'ผู้สั่งคอนเฟิร์มใบเสนอราคา', revise: 'โมริรินส่งใบเสนอราคาใหม่', confirmed: 'จัดซื้อส่งใบ PO', po: 'โมริรินดำเนินการตามใบ PO' })[st]}</div>
       <div class="foot"><button type="button" class="btn" data-act="open" data-id="${r.id}">ย้อนกลับ</button></div>`;
   openModal(`
   <div class="sh-h"><div><span class="prno">${pr(r.id)} โมริริน</span><h2>${esc(x.text)}</h2></div><button class="x" data-act="close" aria-label="ปิด">✕</button></div>
   <div class="sh-b">
     <p class="note" style="margin-top:0">ต้องการ ${fmtD(x.date)}, สถานะ <b>${M_STAGE[st]}</b></p>
-    ${st !== 'none' && !(live1 && isMori() && st === 'quoted') ? moriFilesBlock('ใบเสนอราคา', x.quote) : ''}
+    ${st !== 'none' && !(live1 && isMori() && (st === 'quoted' || st === 'revise')) ? moriFilesBlock('ใบเสนอราคา' + (st === 'revise' ? ' (ฉบับที่ขอแก้)' : ''), x.quote) : ''}
+    ${st === 'revise' && !(live1 && isMori()) ? `<div class="alert"><b>ขอแก้ใบเสนอราคาแล้ว</b>${esc(x.revise.reason)}<div class="note" style="color:inherit">โดย ${esc(x.revise.by)} ${fmtDT(x.revise.at)}</div></div>` : ''}
     ${x.confirm ? `<div class="sec"><h4>คอนเฟิร์มแล้ว</h4><div class="note">โดย ${esc(x.confirm.by)} ${fmtDT(x.confirm.at)}</div></div>` : ''}
     ${moriFilesBlock('ใบ PO', x.po)}
     ${x.bought ? `<div class="sec"><h4>ดำเนินการแล้ว</h4><div class="note">โดย ${esc(x.bought_by || '')} ${fmtDT(x.bought_at)}</div></div>` : ''}
@@ -1361,7 +1364,7 @@ function openMoriPanel(id, i) {
     try {
       up = await uploadFiles(S.pendingFiles);
       const arr = mLines(r).map(o => ({ ...o }));
-      if (quote) arr[i].quote = { price, files: [...old, ...up] }; else arr[i].po = { files: up };
+      if (quote) { arr[i].quote = { price, files: [...old, ...up] }; delete arr[i].revise; } else arr[i].po = { files: up };
       if (await patch(id, { items: { ...(r.items || {}), moririn: arr } }, quote ? 'ส่งใบเสนอราคาแล้ว รอผู้สั่งคอนเฟิร์ม' : 'ส่งใบ PO แล้ว')) { openDetail(id); return; }
     } catch (x2) { toast(x2.message, 'err'); }
     if (up.length) sb.storage.from(CONFIG.BUCKET).remove(up.map(z => z.path)).catch(() => {});
@@ -1807,7 +1810,7 @@ async function exportExcel() {
       'เรียบร้อยโดย': r.completed_by || '', 'เวลาเรียบร้อย': bk(r.completed_at), 'จบงานโดย': r.closed_by || '', 'เวลาจบงาน': bk(r.closed_at),
       'แก้ไขแล้ว (ครั้ง)': (r.edit_log || []).filter(e => e.kind === 'edit').length,
       'การแก้ไขรอยืนยัน': flagSides(r).map(x => SIDE_LABEL[x]).join(', '),
-      'ประวัติการแก้ไข': (r.edit_log || []).map(e => e.kind === 'ack' ? `${bk(e.at)} รับทราบการแก้ไข${e.side ? ' (' + SIDE_LABEL[e.side] + ')' : ''} โดย ${e.by}` : e.kind === 'ack_side' ? `${bk(e.at)} รับทราบงาน (${SIDE_LABEL[e.side]}) โดย ${e.by}` : e.kind === 'mori' ? `${bk(e.at)} โมริริน ${({ quote: 'ส่งใบเสนอราคา', confirm: 'คอนเฟิร์ม', po: 'ส่ง PO', done: 'ดำเนินการแล้ว' })[e.action] || ''} ${e.item || ''} โดย ${e.by}` : e.kind === 'cancel' ? `${bk(e.at)} ${e.action === 'request' ? 'ยกเลิกงาน' : 'รับทราบการยกเลิก (' + SIDE_LABEL[e.side] + ')'} โดย ${e.by}${e.reason ? ': ' + e.reason : ''}` : e.kind === 'unlock' ? `${bk(e.at)} ${({ request: 'ขอปลดล็อก', approve: 'อนุมัติการแก้ไข', reject: 'ไม่อนุมัติการแก้ไข', relock: 'ล็อกกลับ', cancel: 'ยกเลิกคำขอ' })[e.action] || ''}${e.side ? ' (' + SIDE_LABEL[e.side] + ')' : ''} โดย ${e.by}` : `${bk(e.at)} แก้โดย ${e.by}${e.approved_by ? ' (อนุมัติโดย ' + e.approved_by + ')' : ''}: ${(e.changes || []).map(c => c.from === undefined ? `${c.field} ${c.to}` : `${c.field} จาก "${c.from ?? ''}" เป็น "${c.to ?? ''}"`).join('; ')}`).join('\n'),
+      'ประวัติการแก้ไข': (r.edit_log || []).map(e => e.kind === 'ack' ? `${bk(e.at)} รับทราบการแก้ไข${e.side ? ' (' + SIDE_LABEL[e.side] + ')' : ''} โดย ${e.by}` : e.kind === 'ack_side' ? `${bk(e.at)} รับทราบงาน (${SIDE_LABEL[e.side]}) โดย ${e.by}` : e.kind === 'mori' ? `${bk(e.at)} โมริริน ${({ quote: 'ส่งใบเสนอราคา', revise: 'ขอแก้ใบเสนอราคา', confirm: 'คอนเฟิร์ม', po: 'ส่ง PO', done: 'ดำเนินการแล้ว' })[e.action] || ''} ${e.item || ''} โดย ${e.by}` : e.kind === 'cancel' ? `${bk(e.at)} ${e.action === 'request' ? 'ยกเลิกงาน' : 'รับทราบการยกเลิก (' + SIDE_LABEL[e.side] + ')'} โดย ${e.by}${e.reason ? ': ' + e.reason : ''}` : e.kind === 'unlock' ? `${bk(e.at)} ${({ request: 'ขอปลดล็อก', approve: 'อนุมัติการแก้ไข', reject: 'ไม่อนุมัติการแก้ไข', relock: 'ล็อกกลับ', cancel: 'ยกเลิกคำขอ' })[e.action] || ''}${e.side ? ' (' + SIDE_LABEL[e.side] + ')' : ''} โดย ${e.by}` : `${bk(e.at)} แก้โดย ${e.by}${e.approved_by ? ' (อนุมัติโดย ' + e.approved_by + ')' : ''}: ${(e.changes || []).map(c => c.from === undefined ? `${c.field} ${c.to}` : `${c.field} จาก "${c.from ?? ''}" เป็น "${c.to ?? ''}"`).join('; ')}`).join('\n'),
       'งบรวม (บาท)': budget(r).total, 'เงินคืน (บาท)': budget(r).refund, 'งบสุทธิ (บาท)': budget(r).net,
       'การคืนของ': returnsOf(r.id).map(t => `${rtNo(t.id)} ${t.status === 'received' ? 'รับคืนแล้ว' : 'รอรับคืน'}: ${(t.items || []).map(x => `${x.text} ${x.qty} ${x.unit || ''}`.trim()).join(', ')}${t.refund_amount != null ? `, เงินคืน ${fmtB(t.refund_amount)} บาท` : ''}`).join('\n'),
       'จำนวนไฟล์': (r.files || []).length, 'ชื่อไฟล์': (r.files || []).map(f => f.name).join(', '),
@@ -1845,6 +1848,23 @@ const A = {
   unlockCancel: async (el, id) => { if (await patch(id, { unlock: { action: 'cancel' } }, 'ยกเลิกคำขอปลดล็อกแล้ว')) openDetail(id, true); },
   relock: async (el, id) => { if (!confirm('ล็อกรายการ' + SIDE_LABEL[el.dataset.side] + 'กลับ? ผู้สั่งจะแก้ส่วนนี้ไม่ได้จนกว่าจะขอใหม่')) return; if (await patch(id, { unlock: { action: 'relock', side: el.dataset.side } }, 'ล็อกกลับแล้ว')) openDetail(id, true); },
   moriPanel: (el, id) => openMoriPanel(id, +el.dataset.i),
+  moriRevise: (el, id) => {
+    const i = +el.dataset.i, r = S.rows.find(x => x.id === id), x = mLines(r)[i];
+    openModal(`
+    <div class="sh-h"><div><span class="prno">${pr(id)} โมริริน</span><h2>ขอแก้ใบเสนอราคา</h2></div><button class="x" data-act="close" aria-label="ปิด">✕</button></div>
+    <form class="sh-b" id="rvf">
+      <p style="margin-top:0">${esc(x.text)}, ราคาเดิม <b>${fmtB(x.quote?.price)}</b> บาท</p>
+      <label class="f"><span>ต้องการให้แก้อะไร</span><textarea class="inp" name="reason" required placeholder="เช่น ราคาสูงเกินงบ ขอใบเสนอราคาใหม่ หรือขอแยกค่าแรงกับค่าของ"></textarea></label>
+      <p class="note">เจ้าหน้าที่โมริรินจะได้รับแจ้งเตือนให้ส่งใบเสนอราคาใหม่ จากนั้นคุณจะได้รับเตือนให้คอนเฟิร์มอีกครั้ง</p>
+      <div class="foot"><button type="button" class="btn" data-act="moriPanel" data-id="${id}" data-i="${i}">ย้อนกลับ</button><button class="btn primary" id="rvBtn">ส่งคำขอแก้</button></div>
+    </form>`);
+    $('#rvf').onsubmit = async e => {
+      e.preventDefault();
+      const reason = e.target.reason.value.trim(); if (!reason) return toast('กรุณาระบุสิ่งที่ต้องการให้แก้', 'err');
+      $('#rvBtn').disabled = true;
+      await moriSet(id, i, { revise: { reason } }, 'ส่งคำขอแก้ใบเสนอราคาแล้ว');
+    };
+  },
   moriConfirm: async (el, id) => { if (confirm('คอนเฟิร์มใบเสนอราคานี้?')) await moriSet(id, +el.dataset.i, { confirm: {} }, 'คอนเฟิร์มแล้ว แจ้งจัดซื้อให้ออกใบ PO แล้ว'); },
   moriDone: async (el, id) => { if (confirm('ยืนยันว่าดำเนินการรายการนี้เสร็จแล้ว?')) await moriSet(id, +el.dataset.i, { bought: true }, 'บันทึกดำเนินการแล้ว'); },
   cancelForm: (el, id) => openCancelForm(id),
