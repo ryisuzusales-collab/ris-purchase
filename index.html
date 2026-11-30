@@ -319,7 +319,7 @@ const CONFIG = {
 };
 
 /* ======================= ตัวช่วย ======================= */
-const APP_VER = '20';   // เลขรุ่นของหน้าเว็บ ใช้เช็กว่าเบราว์เซอร์โหลดไฟล์ล่าสุดแล้ว
+const APP_VER = '21';   // เลขรุ่นของหน้าเว็บ ใช้เช็กว่าเบราว์เซอร์โหลดไฟล์ล่าสุดแล้ว
 const TZ = 'Asia/Bangkok';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1314,7 +1314,7 @@ function moriLineHtml(r, x, i, due) {
   if (st === 'none') { if (live1 && isMori()) btn = `<button class="btn sm ok" data-act="moriPanel" data-id="${r.id}" data-i="${i}">ส่งใบเสนอราคา</button>`; }
   else if (canView) btn = `<button class="btn sm ${live1 && mActor(r, st) ? (st === 'po' ? 'ok' : 'primary') : ''}" data-act="moriPanel" data-id="${r.id}" data-i="${i}">${st === 'done' ? 'ดูรายละเอียด' : M_STAGE[st]}</button>`;
   // แนบไฟล์ใบเสนอราคาผิด: แก้ได้ก่อนผู้สั่งคอนเฟิร์ม
-  if (live1 && isMori() && (st === 'quoted' || st === 'revise')) btn += `<button class="btn sm" data-act="moriPanel" data-id="${r.id}" data-i="${i}">✎ แก้ไขไฟล์</button>`;
+  if (live1 && (isMori() || isAdmin()) && (st === 'quoted' || st === 'revise')) btn += `<button class="btn sm" data-act="moriPanel" data-id="${r.id}" data-i="${i}" data-v="edit">✎ แก้ไขไฟล์</button>`;
   const info = st === 'done' ? `<div class="doneinfo">✓ ดำเนินการแล้ว, ราคา <b>${fmtB(x.price)}</b> บาท${x.bought_by ? ` <span class="note">(${esc(x.bought_by)})</span>` : ''}</div>`
     : st === 'none' ? `<div class="note">รอเจ้าหน้าที่โมริรินส่งใบเสนอราคา</div>`
     : st === 'revise' ? `<div class="note" style="color:var(--amber)">ขอแก้ใบเสนอราคา: ${esc(x.revise.reason)}</div>`
@@ -1375,18 +1375,19 @@ function moriFilesBlock(title, obj) {
   return `<div class="sec"><h4>${title}</h4>${obj.price != null ? `<div>ราคา <b>${fmtB(obj.price)}</b> บาท</div>` : ''}${(obj.files || []).map(fileRow).join('')}
     <div class="note">${obj.by ? 'โดย ' + esc(obj.by) + ' ' : ''}${obj.at ? fmtDT(obj.at) : ''}</div></div>`;
 }
-function openMoriPanel(id, i) {
+function openMoriPanel(id, i, editQ) {
   const r = S.rows.find(x => x.id === id); if (!r) return;
   const x = mLines(r)[i]; if (!x) return;
   const st = mStage(x), live1 = r.status === 'pending' && !r.deleted_at && !sideNeedsAck(r, 'moririn');
   S.pendingFiles = [];
   let act = '';
-  if (live1 && isMori() && (st === 'none' || st === 'quoted' || st === 'revise')) act = `${st === 'revise' ? `<div class="alert"><b>ผู้สั่งขอแก้ใบเสนอราคา</b>${esc(x.revise.reason)}<div class="note" style="color:inherit">โดย ${esc(x.revise.by)} ${fmtDT(x.revise.at)}</div></div>` : ''}<form id="mf">
+  const qEdit = live1 && (isMori() ? (st === 'none' || st === 'quoted' || st === 'revise') : isAdmin() && editQ && (st === 'quoted' || st === 'revise'));
+  if (qEdit) act = `${st === 'revise' ? `<div class="alert"><b>ผู้สั่งขอแก้ใบเสนอราคา</b>${esc(x.revise.reason)}<div class="note" style="color:inherit">โดย ${esc(x.revise.by)} ${fmtDT(x.revise.at)}</div></div>` : ''}<form id="mf">
       <label class="f"><span>ราคา (บาท)</span><input class="inp" name="price" type="number" min="0" step="0.01" inputmode="decimal" required value="${x.quote?.price ?? ''}"></label>
       <div class="f"><span class="lbl">ไฟล์ใบเสนอราคา${x.quote ? ' (กดลบไฟล์ที่แนบผิดได้)' : ''}</span><div id="qold"></div>${fileAdder('+ แนบไฟล์', 'image/*,.pdf')}<div id="flist"></div></div>
       <div class="foot"><button type="button" class="btn" data-act="open" data-id="${r.id}">ย้อนกลับ</button><button class="btn primary" id="mfBtn">ยืนยันเสนอราคา</button></div></form>`;
   else if (live1 && st === 'quoted' && (isMine(r) || isAdmin())) act = `<div class="callout">ตรวจราคาและไฟล์ใบเสนอราคา ถ้าถูกต้องกดคอนเฟิร์ม จากนั้นจัดซื้อจะออกใบ PO ให้${isAdmin() && !isMine(r) ? ' (คุณกดแทนผู้สั่งในฐานะแอดมิน)' : ''}</div>
-      <div class="foot"><button type="button" class="btn" data-act="open" data-id="${r.id}">ย้อนกลับ</button><button class="btn" data-act="moriRevise" data-id="${r.id}" data-i="${i}">ขอแก้ใบเสนอราคา</button><button class="btn ok" data-act="moriConfirm" data-id="${r.id}" data-i="${i}">คอนเฟิร์ม</button></div>`;
+      <div class="foot"><button type="button" class="btn" data-act="open" data-id="${r.id}">ย้อนกลับ</button>${isAdmin() ? `<button class="btn" data-act="moriPanel" data-id="${r.id}" data-i="${i}" data-v="edit">✎ แก้ไขไฟล์</button>` : ''}<button class="btn" data-act="moriRevise" data-id="${r.id}" data-i="${i}">ขอแก้ใบเสนอราคา</button><button class="btn ok" data-act="moriConfirm" data-id="${r.id}" data-i="${i}">คอนเฟิร์ม</button></div>`;
   else if (live1 && st === 'confirmed' && ['staff', 'admin'].includes(S.me.role)) act = `<form id="mf">
       <div class="f"><span class="lbl">แนบใบ PO</span>${fileAdder('+ แนบ PO', 'image/*,.pdf')}<div id="flist"></div></div>
       <div class="foot"><button type="button" class="btn" data-act="open" data-id="${r.id}">ย้อนกลับ</button><button class="btn primary" id="mfBtn">ยืนยันส่ง PO</button></div></form>`;
@@ -1398,10 +1399,10 @@ function openMoriPanel(id, i) {
   <div class="sh-h"><div><span class="prno">${pr(r.id)} โมริริน</span><h2>${esc(x.text)}</h2></div><button class="x" data-act="close" aria-label="ปิด">✕</button></div>
   <div class="sh-b">
     <p class="note" style="margin-top:0">ต้องการ ${fmtD(x.date)}, สถานะ <b>${M_STAGE[st]}</b></p>
-    ${st !== 'none' && !(live1 && isMori() && (st === 'quoted' || st === 'revise')) ? moriFilesBlock(x.quote?.legacy ? 'ราคาและไฟล์แนบ (ระบบเดิม)' : 'ใบเสนอราคา' + (st === 'revise' ? ' (ฉบับที่ขอแก้)' : ''), x.quote) : ''}
+    ${st !== 'none' && !qEdit ? moriFilesBlock(x.quote?.legacy ? 'ราคาและไฟล์แนบ (ระบบเดิม)' : 'ใบเสนอราคา' + (st === 'revise' ? ' (ฉบับที่ขอแก้)' : ''), x.quote) : ''}
     ${(x.receipts || []).length ? `<div class="sec"><h4>ใบเสร็จ${x.quote?.legacy ? '' : ' (บันทึกจากระบบเดิม)'}</h4>${x.receipts.map(fileRow).join('')}</div>` : ''}
     ${legacyEditable(r, x) ? `<div class="foot" style="justify-content:flex-start;margin-top:4px"><button class="btn primary sm" data-act="legacyEdit" data-id="${r.id}" data-i="${i}">✎ แก้ไขราคา ไฟล์แนบ ใบเสร็จ</button></div>` : ''}
-    ${st === 'revise' && !(live1 && isMori()) ? `<div class="alert"><b>ขอแก้ใบเสนอราคาแล้ว</b>${esc(x.revise.reason)}<div class="note" style="color:inherit">โดย ${esc(x.revise.by)} ${fmtDT(x.revise.at)}</div></div>` : ''}
+    ${st === 'revise' && !qEdit ? `<div class="alert"><b>ขอแก้ใบเสนอราคาแล้ว</b>${esc(x.revise.reason)}<div class="note" style="color:inherit">โดย ${esc(x.revise.by)} ${fmtDT(x.revise.at)}</div></div>` : ''}
     ${x.confirm ? `<div class="sec"><h4>คอนเฟิร์มแล้ว</h4><div class="note">โดย ${esc(x.confirm.by)} ${fmtDT(x.confirm.at)}</div></div>` : ''}
     ${moriFilesBlock('ใบ PO', x.po)}
     ${x.bought ? `<div class="sec"><h4>ดำเนินการแล้ว</h4><div class="note">โดย ${esc(x.bought_by || '')} ${fmtDT(x.bought_at)}</div></div>` : ''}
@@ -1932,7 +1933,7 @@ const A = {
   unlockReject: async (el, id) => { if (!confirm('ไม่อนุมัติคำขอแก้ไขรายการ' + SIDE_LABEL[el.dataset.side] + '?')) return; if (await patch(id, { unlock: { action: 'reject', side: el.dataset.side } }, 'ไม่อนุมัติคำขอแล้ว')) openDetail(id, true); },
   unlockCancel: async (el, id) => { if (await patch(id, { unlock: { action: 'cancel' } }, 'ยกเลิกคำขอปลดล็อกแล้ว')) openDetail(id, true); },
   relock: async (el, id) => { if (!confirm('ล็อกรายการ' + SIDE_LABEL[el.dataset.side] + 'กลับ? ผู้สั่งจะแก้ส่วนนี้ไม่ได้จนกว่าจะขอใหม่')) return; if (await patch(id, { unlock: { action: 'relock', side: el.dataset.side } }, 'ล็อกกลับแล้ว')) openDetail(id, true); },
-  moriPanel: (el, id) => openMoriPanel(id, +el.dataset.i),
+  moriPanel: (el, id) => openMoriPanel(id, +el.dataset.i, el.dataset.v === 'edit'),
   legacyEdit: (el, id) => openLegacyEdit(id, +el.dataset.i),
   addFilesSide: (el, id) => { const f = S.addFilesTmp || []; S.addFilesTmp = null; el.closest('.sidepick').querySelectorAll('button').forEach(b => b.disabled = true); el.textContent = 'กำลังอัปโหลด...'; adminAddFiles(id, f, el.dataset.side); },
   moriRevise: (el, id) => {
