@@ -219,6 +219,7 @@ label.f>span{display:block;font-size:13px;color:var(--muted);margin-bottom:4px}
 .ilist li.bought .it{color:var(--muted)}
 .lirow{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
 .lirow .btn{margin-left:auto}
+.lirow .lbtns{margin-left:auto;display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}.lirow .lbtns .btn{margin-left:0}
 .doneinfo{font-size:13px;color:var(--green);margin:2px 0 6px}
 .doneinfo a,.refund a{color:var(--blue)}
 .budget{border:1px solid var(--line);border-radius:8px;padding:4px 12px}
@@ -319,7 +320,7 @@ const CONFIG = {
 };
 
 /* ======================= ตัวช่วย ======================= */
-const APP_VER = '21';   // เลขรุ่นของหน้าเว็บ ใช้เช็กว่าเบราว์เซอร์โหลดไฟล์ล่าสุดแล้ว
+const APP_VER = '22';   // เลขรุ่นของหน้าเว็บ ใช้เช็กว่าเบราว์เซอร์โหลดไฟล์ล่าสุดแล้ว
 const TZ = 'Asia/Bangkok';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1312,14 +1313,16 @@ function moriLineHtml(r, x, i, due) {
   const canView = isStaff() || isAcct() || isMine(r) || deptView();
   let btn = '';
   if (st === 'none') { if (live1 && isMori()) btn = `<button class="btn sm ok" data-act="moriPanel" data-id="${r.id}" data-i="${i}">ส่งใบเสนอราคา</button>`; }
-  else if (canView) btn = `<button class="btn sm ${live1 && mActor(r, st) ? (st === 'po' ? 'ok' : 'primary') : ''}" data-act="moriPanel" data-id="${r.id}" data-i="${i}">${st === 'done' ? 'ดูรายละเอียด' : M_STAGE[st]}</button>`;
+  else if (canView) btn = `<button class="btn sm ${live1 && mActor(r, st) ? (st === 'po' ? 'ok' : 'primary') : ''}" data-act="moriPanel" data-id="${r.id}" data-i="${i}">${st === 'done' ? 'ดูรายละเอียด' : st === 'quoted' && live1 && (isMine(r) || isAdmin()) && !isMori() ? 'ดูใบเสนอราคา' : M_STAGE[st]}</button>`;
   // แนบไฟล์ใบเสนอราคาผิด: แก้ได้ก่อนผู้สั่งคอนเฟิร์ม
+  // ผู้สั่งงาน (และแอดมิน) เห็นปุ่มขอแก้ / คอนเฟิร์มที่บรรทัดได้เลย ไม่ต้องเปิดหน้ารายละเอียดก่อน
+  if (live1 && st === 'quoted' && (isMine(r) || isAdmin()) && !isMori()) btn += `<button class="btn sm" data-act="moriRevise" data-id="${r.id}" data-i="${i}">ขอแก้ใบเสนอราคา</button><button class="btn sm ok" data-act="moriConfirm" data-id="${r.id}" data-i="${i}">คอนเฟิร์ม</button>`;
   if (live1 && (isMori() || isAdmin()) && (st === 'quoted' || st === 'revise')) btn += `<button class="btn sm" data-act="moriPanel" data-id="${r.id}" data-i="${i}" data-v="edit">✎ แก้ไขไฟล์</button>`;
   const info = st === 'done' ? `<div class="doneinfo">✓ ดำเนินการแล้ว, ราคา <b>${fmtB(x.price)}</b> บาท${x.bought_by ? ` <span class="note">(${esc(x.bought_by)})</span>` : ''}</div>`
     : st === 'none' ? `<div class="note">รอเจ้าหน้าที่โมริรินส่งใบเสนอราคา</div>`
     : st === 'revise' ? `<div class="note" style="color:var(--amber)">ขอแก้ใบเสนอราคา: ${esc(x.revise.reason)}</div>`
     : `<div class="mstep">${['quoted', 'confirmed', 'po'].map((k, j) => `<span class="${['quoted', 'confirmed', 'po'].indexOf(st) >= j ? 'on' : ''}">${['เสนอราคา', 'คอนเฟิร์ม', 'ส่ง PO'][j]}</span>`).join('')} <b>${fmtB(x.quote?.price)}</b> บาท</div>`;
-  return `<li class="${x.bought ? 'bought' : ''}"><div class="lirow"><span class="it">${esc(x.text)}</span><span class="note">ต้องการ ${fmtD(x.date)}${due}</span>${btn}</div>${info}</li>`;
+  return `<li class="${x.bought ? 'bought' : ''}"><div class="lirow"><span class="it">${esc(x.text)}</span><span class="note">ต้องการ ${fmtD(x.date)}${due}</span>${btn ? `<span class="lbtns">${btn}</span>` : ''}</div>${info}</li>`;
 }
 const legacyEditable = (r, x) => !!x.quote?.legacy && !x.confirm && !r.deleted_at && (isMori() || isAdmin()) && (r.status !== 'closed' || isAdmin());
 function openLegacyEdit(id, i) {
@@ -1953,7 +1956,7 @@ const A = {
       await moriSet(id, i, { revise: { reason } }, 'ส่งคำขอแก้ใบเสนอราคาแล้ว');
     };
   },
-  moriConfirm: async (el, id) => { if (confirm('คอนเฟิร์มใบเสนอราคานี้?')) await moriSet(id, +el.dataset.i, { confirm: {} }, 'คอนเฟิร์มแล้ว แจ้งจัดซื้อให้ออกใบ PO แล้ว'); },
+  moriConfirm: async (el, id) => { const x = mLines(S.rows.find(z => z.id === id))[+el.dataset.i]; if (confirm(`คอนเฟิร์มใบเสนอราคา "${x?.text || ''}" ราคา ${fmtB(x?.quote?.price)} บาท?`)) await moriSet(id, +el.dataset.i, { confirm: {} }, 'คอนเฟิร์มแล้ว แจ้งจัดซื้อให้ออกใบ PO แล้ว'); },
   moriDone: async (el, id) => { if (confirm('ยืนยันว่าดำเนินการรายการนี้เสร็จแล้ว?')) await moriSet(id, +el.dataset.i, { bought: true }, 'บันทึกดำเนินการแล้ว'); },
   cancelForm: (el, id) => openCancelForm(id),
   cancelAck: async (el, id) => { if (await patch(id, { cancel: { action: 'ack', side: el.dataset.side } }, 'รับทราบการยกเลิกแล้ว')) openDetail(id); },
