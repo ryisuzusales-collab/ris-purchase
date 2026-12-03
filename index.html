@@ -325,7 +325,7 @@ const CONFIG = {
 };
 
 /* ======================= ตัวช่วย ======================= */
-const APP_VER = '23';   // เลขรุ่นของหน้าเว็บ ใช้เช็กว่าเบราว์เซอร์โหลดไฟล์ล่าสุดแล้ว
+const APP_VER = '24';   // เลขรุ่นของหน้าเว็บ ใช้เช็กว่าเบราว์เซอร์โหลดไฟล์ล่าสุดแล้ว
 const TZ = 'Asia/Bangkok';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -412,7 +412,7 @@ const S = {
   user: null, me: null, rows: [], profiles: [],
   view: 'list', filter: 'open', q: '', type: '', calMonth: null,
   pendingFiles: [], modalId: null, editVendors: null, editMode: null,
-  dBasis: 'created_at', dFrom: '', dTo: '', oldLoaded: false, purgeRows: [],
+  dFrom: '', dTo: '', oldLoaded: false, purgeRows: [],
 };
 const isStaff = () => S.me && ['staff', 'moririn', 'admin'].includes(S.me.role);
 const isMine = r => r.requester_id === S.me?.id;
@@ -928,7 +928,8 @@ function filtered(base) {
       if (S.filter === 'attn' && !attnAny(r)) return false;
     }
     if (S.type && r.req_type !== S.type) return false;
-    if (S.dFrom || S.dTo) { const v = ymdOf(r, S.dBasis); if (!v || (S.dFrom && v < S.dFrom) || (S.dTo && v > S.dTo)) return false; }
+    // ค้นตามวันที่จัดงาน ใบงานที่ไม่มีวันที่จัดงานใช้วันที่ต้องการใช้แทน
+    if (S.dFrom || S.dTo) { const v = ymdOf(r, 'event_date') || ymdOf(r, 'needed_date'); if (!v || (S.dFrom && v < S.dFrom) || (S.dTo && v > S.dTo)) return false; }
     if (!siteOk(r)) return false;
     if (S.mine && deptView() && !isMine(r)) return false;
     if (q) {
@@ -962,7 +963,7 @@ function toolbar(withStatus) {
     <button class="btn" data-act="export">ส่งออก Excel</button>
     ${S.view !== 'trash' && !isAcct() ? `<button class="btn primary" data-act="create">+ สร้างคำขอ</button>` : ''}
     ${S.view !== 'trash' ? `<div class="dfilter">
-      <select class="sel ${S.dFrom || S.dTo ? 'on' : ''}" id="dBasis" aria-label="ค้นหาตามวันที่">${[['created_at', 'วันที่สั่ง'], ['needed_date', 'วันที่ต้องการใช้'], ['event_date', 'วันที่จัดงาน'], ['closed_at', 'วันที่จบงาน']].map(([k, l]) => `<option value="${k}" ${S.dBasis === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <span class="note" title="ใบงานที่ไม่ได้ใส่วันที่จัดงาน จะค้นจากวันที่ต้องการใช้แทน"><b>วันที่จัดงาน</b> ตั้งแต่</span>
       <input type="date" id="dFrom" value="${S.dFrom}" aria-label="ตั้งแต่วันที่"> <span class="note">ถึง</span> <input type="date" id="dTo" value="${S.dTo}" aria-label="ถึงวันที่">
       ${S.dFrom || S.dTo ? `<button class="btn sm" data-act="dClear">ล้างวันที่</button>` : ''}
       ${S.oldLoaded ? `<span class="note">รวมงานเก่าทั้งหมดแล้ว</span>` : `<button class="btn sm" data-act="loadOld" title="ปกติแสดงงานที่จบไม่เกิน ${ARCHIVE_DAYS} วัน">+ รวมงานที่จบเกิน ${ARCHIVE_DAYS} วัน</button>`}
@@ -986,7 +987,6 @@ function renderContent() {
   const ms = $('#mineSel'); if (ms) ms.onchange = () => { S.mine = !!ms.value; renderContent(); };
   const ss = $('#siteSel'); if (ss) ss.onchange = () => { S.site = ss.value; renderContent(); };
   const ts = $('#typeSel'); if (ts) ts.onchange = () => { S.type = ts.value; renderContent(); };
-  const db = $('#dBasis'); if (db) db.onchange = () => { S.dBasis = db.value; renderContent(); };
   ['dFrom', 'dTo'].forEach(k => { const el = $('#' + k); if (el) el.onchange = () => {
     S[k] = el.value;
     if ((S.dFrom || S.dTo) && S.filter === 'open') S.filter = 'all';   // ค้นตามวันที่: แสดงทุกสถานะ
