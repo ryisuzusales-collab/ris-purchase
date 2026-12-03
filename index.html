@@ -56,6 +56,11 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chip{border:1px solid var(--line);background:var(--surface);border-radius:20px;padding:5px 12px;font-size:13px;cursor:pointer}
 .chip.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.dfilter{display:flex;flex-wrap:wrap;gap:6px;align-items:center;width:100%}
+.dfilter input[type=date]{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:6px 8px;font:inherit}
+.dfilter .on{border-color:var(--blue);color:var(--blue)}
+.purgebar{background:var(--amber-bg,#fff4e0);color:var(--amber,#8a5a00);border-radius:8px;padding:10px 12px;margin:10px 0 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px}
+.file.gone{opacity:.6}
 .search{flex:1;min-width:180px;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:8px 12px}
 .sel{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:8px 10px}
 .btn{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:8px 14px;cursor:pointer;font-weight:500;white-space:nowrap}
@@ -320,7 +325,7 @@ const CONFIG = {
 };
 
 /* ======================= ตัวช่วย ======================= */
-const APP_VER = '22';   // เลขรุ่นของหน้าเว็บ ใช้เช็กว่าเบราว์เซอร์โหลดไฟล์ล่าสุดแล้ว
+const APP_VER = '23';   // เลขรุ่นของหน้าเว็บ ใช้เช็กว่าเบราว์เซอร์โหลดไฟล์ล่าสุดแล้ว
 const TZ = 'Asia/Bangkok';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -407,6 +412,7 @@ const S = {
   user: null, me: null, rows: [], profiles: [],
   view: 'list', filter: 'open', q: '', type: '', calMonth: null,
   pendingFiles: [], modalId: null, editVendors: null, editMode: null,
+  dBasis: 'created_at', dFrom: '', dTo: '', oldLoaded: false, purgeRows: [],
 };
 const isStaff = () => S.me && ['staff', 'moririn', 'admin'].includes(S.me.role);
 const isMine = r => r.requester_id === S.me?.id;
@@ -508,7 +514,9 @@ function bindFileAdder() {
     e.target.value = ''; drawPending();
   };
 }
-const fileRow = f => `<div class="file"><div class="fn"><b>${esc(f.name)}</b><small>${fmtSize(f.size || 0)}${f.uploaded_by ? ', แนบโดย ' + esc(f.uploaded_by) : ''}${f.uploaded_at ? ' เมื่อ ' + fmtDT(f.uploaded_at) : ''}</small></div><button type="button" class="btn sm" data-act="file" data-path="${esc(f.path)}">เปิด</button></div>`;
+const fileRow = f => curGone()
+  ? `<div class="file gone"><div class="fn"><b>${esc(f.name)}</b><small>${fmtSize(f.size || 0)}, ไฟล์ถูกลบตามรอบเก็บข้อมูลแล้ว</small></div></div>`
+  : `<div class="file"><div class="fn"><b>${esc(f.name)}</b><small>${fmtSize(f.size || 0)}${f.uploaded_by ? ', แนบโดย ' + esc(f.uploaded_by) : ''}${f.uploaded_at ? ' เมื่อ ' + fmtDT(f.uploaded_at) : ''}</small></div><button type="button" class="btn sm" data-act="file" data-path="${esc(f.path)}">เปิด</button></div>`;
 // ขนาดไฟล์ทั้งหมดของใบงาน: ไฟล์แนบ + ใบเสร็จรายบรรทัด + รูปของที่คืน + สลิปเงินคืน
 function fileGroups(r) {
   const att = r.files || [];
@@ -518,7 +526,15 @@ function fileGroups(r) {
   return { att, rc, ret, slip, all: [...att, ...rc, ...ret, ...slip] };
 }
 const sumBytes = a => a.reduce((t, f) => t + (+f.size || 0), 0);
-const reqBytes = r => sumBytes(fileGroups(r).all);
+const reqBytes = r => r.files_purged_at ? 0 : sumBytes(fileGroups(r).all);
+/* ---------- รอบเก็บข้อมูล: ใบงานเก็บถาวร ไฟล์ของงานที่จบเกิน 90 วันถูกลบ ---------- */
+const ARCHIVE_DAYS = 90, PURGE_WARN_DAYS = 7, DAY_MS = 864e5;
+const cutoffISO = () => new Date(Date.now() - ARCHIVE_DAYS * DAY_MS).toISOString().replace(/\.\d+Z$/, 'Z');
+const cutoffYMD = () => new Date(Date.now() - ARCHIVE_DAYS * DAY_MS).toLocaleDateString('en-CA', { timeZone: TZ });
+// วันที่ระบบจะลบไฟล์: ครบ 90 วันหลังจบงาน และต้องเตือนแอดมินมาแล้วอย่างน้อย 7 วัน
+const purgeDate = r => new Date(Math.max(new Date(r.closed_at).getTime() + ARCHIVE_DAYS * DAY_MS, r.purge_warned_at ? new Date(r.purge_warned_at).getTime() + PURGE_WARN_DAYS * DAY_MS : Date.now() + PURGE_WARN_DAYS * DAY_MS));
+const fmtDay = d => d.toLocaleDateString('th-TH', { timeZone: TZ, day: 'numeric', month: 'short', year: '2-digit' });
+const curGone = () => !!S.rows.find(x => x.id === S.modalId)?.files_purged_at;
 const fmtMB = b => { const m = b / 1048576; return (m === 0 ? '0' : m < 0.1 ? '<0.1' : m < 10 ? m.toFixed(1) : Math.round(m).toLocaleString('th-TH')) + ' MB'; };
 const STORAGE_MB = 1024;   // พื้นที่ไฟล์ของแพ็กเกจฟรี
 const rtNo = id => 'RT-' + String(id).padStart(5, '0');
@@ -623,8 +639,9 @@ async function enter() {
   subscribe();
   await loadAll();
   renderShell();
-  // ย้ายงานเรียบร้อยครบ 30 วันลงถังแบบเบื้องหลัง ไม่ต้องรอ (ผลจะเข้ามาทางเรียลไทม์)
+  // ย้ายงานที่ยกเลิกครบ 30 วันลงถังแบบเบื้องหลัง ไม่ต้องรอ (ผลจะเข้ามาทางเรียลไทม์)
   if (isStaff()) sb.rpc('auto_trash_done').then(() => {}, () => {});
+  checkPurge();
 }
 
 async function loadContacts() {
@@ -634,7 +651,8 @@ async function loadContacts() {
 async function loadAll() {
   // ดึงทุกอย่างพร้อมกันในรอบเดียว แทนการรอทีละคำสั่ง
   const [req, rt, , pf] = await Promise.all([
-    sb.from('requests').select('*').order('needed_date').limit(5000),
+    // งานที่จบเกิน 90 วันไม่โหลดตอนเปิดแอป (ประหยัด Egress) โหลดเมื่อค้นหางานเก่าเท่านั้น
+    (S.oldLoaded ? sb.from('requests').select('*') : sb.from('requests').select('*').or(`status.neq.closed,closed_at.is.null,closed_at.gte.${cutoffISO()}`)).order('needed_date').limit(10000),
     sb.from('returns').select('*').order('created_at').limit(5000),
     loadContacts(),
     isAdmin() ? sb.from('profiles').select('*').order('created_at') : Promise.resolve(null),
@@ -644,6 +662,98 @@ async function loadAll() {
   if (!rt.error) S.returns = rt.data;
   if (pf) S.profiles = pf.data || [];
 }
+async function loadOld() {
+  if (S.oldLoaded) return;
+  toast('กำลังโหลดงานที่จบเกิน 90 วัน...');
+  const { data, error } = await sb.from('requests').select('*').eq('status', 'closed').lt('closed_at', cutoffISO()).limit(10000);
+  if (error) return toast('โหลดงานเก่าไม่สำเร็จ: ' + error.message, 'err');
+  const have = new Set(S.rows.map(r => r.id));
+  (data || []).forEach(r => { if (!have.has(r.id)) S.rows.push(r); });
+  S.oldLoaded = true;
+  toast(`รวมงานเก่าแล้ว ${(data || []).length} ใบงาน`);
+  renderContent(); renderHeaderCounts();
+}
+/* ---------- แอดมิน: เตือนล่วงหน้า แล้วลบไฟล์ของงานที่จบเกิน 90 วัน ---------- */
+async function checkPurge() {
+  if (!isAdmin()) return;
+  const lim = new Date(Date.now() - (ARCHIVE_DAYS - PURGE_WARN_DAYS) * DAY_MS).toISOString();
+  const { data, error } = await sb.from('requests').select('*').eq('status', 'closed').is('files_purged_at', null).is('deleted_at', null).eq('keep_files', false).lt('closed_at', lim).limit(500);
+  if (error || !data) return;
+  let rows = data;
+  // ใบงานที่ยังไม่เคยเตือน: บันทึกเวลาเตือน (นับถอยหลังอย่างน้อย 7 วันก่อนลบ)
+  const fresh = rows.filter(r => !r.purge_warned_at).map(r => r.id);
+  if (fresh.length) {
+    const u = await sb.from('requests').update({ purge_warned_at: now() }).in('id', fresh).is('purge_warned_at', null).select('*');
+    if (!u.error) u.data.forEach(n => { const i = rows.findIndex(r => r.id === n.id); if (i >= 0) rows[i] = n; });
+  }
+  const due = rows.filter(r => r.purge_warned_at && purgeDate(r) <= new Date());
+  if (due.length) {
+    let mb = 0, ok = 0;
+    for (const r of due) {
+      const paths = fileGroups(r).all.map(f => f.path).filter(Boolean);
+      for (let k = 0; k < paths.length; k += 100) { const { error: e } = await sb.storage.from(CONFIG.BUCKET).remove(paths.slice(k, k + 100)); if (e) { toast('ลบไฟล์ไม่สำเร็จ: ' + e.message, 'err'); return; } }
+      mb += reqBytes(r);
+      const { error: e2 } = await sb.from('requests').update({ files_purged_at: now() }).eq('id', r.id);
+      if (!e2) ok++;
+    }
+    if (ok) toast(`ลบไฟล์ตามรอบเก็บข้อมูลแล้ว ${ok} ใบงาน (คืนพื้นที่ ${fmtMB(mb)}) ข้อมูลใบงานยังอยู่ครบ`);
+    rows = rows.filter(r => !due.includes(r));
+  }
+  S.purgeRows = rows.filter(r => reqBytes(r) > 0);
+  renderContent();
+}
+function purgeBar() {
+  if (!isAdmin() || !S.purgeRows.length) return '';
+  const rows = S.purgeRows, first = rows.reduce((m, r) => purgeDate(r) < m ? purgeDate(r) : m, purgeDate(rows[0]));
+  return `<div class="purgebar"><span>⚠ ไฟล์ของ <b>${rows.length}</b> ใบงานที่จบงานเกิน ${ARCHIVE_DAYS} วัน (${fmtMB(rows.reduce((t, r) => t + reqBytes(r), 0))}) จะถูกลบตั้งแต่ <b>${fmtDay(first)}</b> ข้อมูลใบงานยังอยู่ครบ</span>
+    <button class="btn sm" data-act="purgeList">ดูรายการ / ดาวน์โหลดเก็บไว้</button></div>`;
+}
+function openPurgeList() {
+  S.modalId = null;
+  const rows = S.purgeRows.slice().sort((a, b) => purgeDate(a) - purgeDate(b));
+  openModal(`
+  <div class="sh-h"><div><h2>ไฟล์ที่จะถูกลบตามรอบเก็บข้อมูล</h2></div><button class="x" data-act="close" aria-label="ปิด">✕</button></div>
+  <div class="sh-b">
+    <p class="note" style="margin-top:0">ใบงานที่จบงานเกิน ${ARCHIVE_DAYS} วัน ระบบจะลบเฉพาะไฟล์ (ไฟล์แนบ ใบเสนอราคา PO ใบเสร็จ รูปของที่คืน สลิป) ส่วนรายการ ราคา และประวัติยังค้นหาได้ตามเดิม งานไหนต้องเก็บไฟล์ไว้ กด "เก็บไฟล์ไว้"</p>
+    ${rows.length ? `<table class="tbl"><thead><tr><th>เลขที่</th><th>ชื่องาน</th><th>จบงาน</th><th>ไฟล์</th><th>จะลบ</th><th></th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td><a href="#" data-act="openOld" data-id="${r.id}">${pr(r.id)}</a></td><td>${esc(r.title)}</td><td>${fmtDT(r.closed_at)}</td><td style="white-space:nowrap">${fmtMB(reqBytes(r))}</td><td style="white-space:nowrap">${fmtDay(purgeDate(r))}</td>
+      <td style="white-space:nowrap"><button class="btn sm" data-act="zipOne" data-id="${r.id}">ดาวน์โหลด</button> <button class="btn sm" data-act="keepFiles" data-id="${r.id}" data-v="1">เก็บไฟล์ไว้</button></td></tr>`).join('')}
+    </tbody></table>` : '<div class="empty">ไม่มีไฟล์ที่รอลบ</div>'}
+    <div class="foot">${rows.length ? `<button class="btn primary" data-act="zipAll">ดาวน์โหลดทั้งหมด (.zip)</button>` : ''}<button class="btn" data-act="close">ปิด</button></div>
+  </div>`);
+}
+let zipLoading;
+function loadZip() {
+  if (window.JSZip) return Promise.resolve();
+  return zipLoading ||= new Promise((ok, bad) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+    sc.onload = ok; sc.onerror = () => { zipLoading = null; bad(new Error('โหลดตัวทำไฟล์ zip ไม่สำเร็จ')); };
+    document.head.appendChild(sc);
+  });
+}
+// ดาวน์โหลดไฟล์ทั้งหมดของใบงาน แยกโฟลเดอร์ตามเลขที่ใบงาน
+async function zipRows(rows, name, btn) {
+  try { await loadZip(); } catch (e) { return toast(e.message, 'err'); }
+  const label = btn?.textContent; if (btn) btn.disabled = true;
+  const zip = new JSZip(); let n = 0, fail = 0;
+  const all = rows.flatMap(r => { const g = fileGroups(r), dir = `${pr(r.id)} ${(r.title || '').replace(/[\\/:*?"<>|]/g, ' ').slice(0, 40)}`.trim();
+    return [...g.att.map(f => [dir, '', f]), ...g.rc.map(f => [dir, 'ใบเสร็จ-ใบเสนอราคา-PO/', f]), ...g.ret.map(f => [dir, 'คืนของ/', f]), ...g.slip.map(f => [dir, 'สลิปเงินคืน/', f])]; });
+  const used = new Set();
+  for (const [dir, sub, f] of all) {
+    if (btn) btn.textContent = `กำลังดาวน์โหลด ${++n}/${all.length}`;
+    const { data, error } = await sb.storage.from(CONFIG.BUCKET).download(f.path);
+    if (error) { fail++; continue; }
+    let fn = `${dir}/${sub}${f.name}`, k = 1; while (used.has(fn)) fn = `${dir}/${sub}${k++}_${f.name}`; used.add(fn);
+    zip.file(fn, data);
+  }
+  const blob = await zip.generateAsync({ type: 'blob' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name + '.zip'; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  if (btn) { btn.disabled = false; btn.textContent = label; }
+  toast(`ดาวน์โหลดแล้ว ${all.length - fail} ไฟล์${fail ? `, ไม่สำเร็จ ${fail} ไฟล์` : ''}`, fail ? 'err' : undefined);
+}
+const ymdOf = (r, k) => { const v = r[k]; if (!v) return ''; return k === 'created_at' || k === 'closed_at' ? new Date(v).toLocaleDateString('en-CA', { timeZone: TZ }) : String(v).slice(0, 10); };
 
 /* ======================= เรียลไทม์ ======================= */
 let rtTimer;
@@ -818,6 +928,7 @@ function filtered(base) {
       if (S.filter === 'attn' && !attnAny(r)) return false;
     }
     if (S.type && r.req_type !== S.type) return false;
+    if (S.dFrom || S.dTo) { const v = ymdOf(r, S.dBasis); if (!v || (S.dFrom && v < S.dFrom) || (S.dTo && v > S.dTo)) return false; }
     if (!siteOk(r)) return false;
     if (S.mine && deptView() && !isMine(r)) return false;
     if (q) {
@@ -850,7 +961,13 @@ function toolbar(withStatus) {
     <input class="search" id="q" placeholder="ค้นหาเลขที่ ชื่องาน แผนก รายการ ผู้สั่ง ร้าน" value="${esc(S.q)}">
     <button class="btn" data-act="export">ส่งออก Excel</button>
     ${S.view !== 'trash' && !isAcct() ? `<button class="btn primary" data-act="create">+ สร้างคำขอ</button>` : ''}
-  </div>`;
+    ${S.view !== 'trash' ? `<div class="dfilter">
+      <select class="sel ${S.dFrom || S.dTo ? 'on' : ''}" id="dBasis" aria-label="ค้นหาตามวันที่">${[['created_at', 'วันที่สั่ง'], ['needed_date', 'วันที่ต้องการใช้'], ['event_date', 'วันที่จัดงาน'], ['closed_at', 'วันที่จบงาน']].map(([k, l]) => `<option value="${k}" ${S.dBasis === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <input type="date" id="dFrom" value="${S.dFrom}" aria-label="ตั้งแต่วันที่"> <span class="note">ถึง</span> <input type="date" id="dTo" value="${S.dTo}" aria-label="ถึงวันที่">
+      ${S.dFrom || S.dTo ? `<button class="btn sm" data-act="dClear">ล้างวันที่</button>` : ''}
+      ${S.oldLoaded ? `<span class="note">รวมงานเก่าทั้งหมดแล้ว</span>` : `<button class="btn sm" data-act="loadOld" title="ปกติแสดงงานที่จบไม่เกิน ${ARCHIVE_DAYS} วัน">+ รวมงานที่จบเกิน ${ARCHIVE_DAYS} วัน</button>`}
+    </div>` : ''}
+  </div>${S.view !== 'trash' ? purgeBar() : ''}`;
 }
 
 function renderContent() {
@@ -869,6 +986,13 @@ function renderContent() {
   const ms = $('#mineSel'); if (ms) ms.onchange = () => { S.mine = !!ms.value; renderContent(); };
   const ss = $('#siteSel'); if (ss) ss.onchange = () => { S.site = ss.value; renderContent(); };
   const ts = $('#typeSel'); if (ts) ts.onchange = () => { S.type = ts.value; renderContent(); };
+  const db = $('#dBasis'); if (db) db.onchange = () => { S.dBasis = db.value; renderContent(); };
+  ['dFrom', 'dTo'].forEach(k => { const el = $('#' + k); if (el) el.onchange = () => {
+    S[k] = el.value;
+    if ((S.dFrom || S.dTo) && S.filter === 'open') S.filter = 'all';   // ค้นตามวันที่: แสดงทุกสถานะ
+    const lo = S.dFrom || S.dTo; if (lo && lo < cutoffYMD() && !S.oldLoaded) loadOld();
+    renderContent();
+  }; });
 }
 
 /* ======================= มุมมองรายการ ======================= */
@@ -1068,7 +1192,7 @@ function storageMeter() {
 }
 function renderTrash() {
   const list = filtered(trash()).sort((a, b) => b.deleted_at.localeCompare(a.deleted_at));
-  if (!list.length) return storageMeter() + `<div class="empty">ถังขยะว่าง งานที่จบงานครบ 30 วันจะถูกย้ายมาที่นี่อัตโนมัติ</div>`;
+  if (!list.length) return storageMeter() + `<div class="empty">ถังขยะว่าง งานที่ยกเลิกครบ 30 วันจะถูกย้ายมาที่นี่อัตโนมัติ</div>`;
   return storageMeter() + `<p class="note">รายการในถังจะอยู่จนกว่าแอดมินจะลบถาวร กดกู้คืนเพื่อนำกลับไปที่รายการ</p>
   ${isAdmin() ? `<div style="margin-bottom:10px"><button class="btn sm danger" data-act="purgeAll">ลบถาวรทั้งหมดในถัง (${list.length})</button></div>` : ''}
   <div class="scroll"><table class="tbl"><thead><tr><th>เลขที่</th><th>เรื่อง</th><th>ผู้สั่ง</th><th>สถานะเดิม</th><th>ลบเมื่อ</th><th>ลบโดย</th><th>ไฟล์</th><th></th></tr></thead><tbody>
@@ -1208,12 +1332,16 @@ function openDetail(id, keepVendors) {
       <div><span>เรียบร้อยโดย</span>${r.completed_by ? esc(r.completed_by) + '<br><small>' + fmtDT(r.completed_at) + '</small>' : '-'}</div>
       ${r.status === 'closed' ? `<div><span>จบงานโดย</span>${esc(r.closed_by || '-')}<br><small>${fmtDT(r.closed_at)}</small></div>` : ''}
     </div>
-    ${r.status === 'closed' ? `<div class="callout" style="margin-bottom:8px">ใบงานนี้จบงานแล้ว ดูและพิมพ์ได้อย่างเดียว${isAdmin() ? ' (แอดมินยังแก้ไขได้)' : ''}</div>` : ''}
+    ${r.status === 'closed' ? `<div class="callout" style="margin-bottom:8px">ใบงานนี้จบงานแล้ว ดูและพิมพ์ได้อย่างเดียว${isAdmin() ? ' (แอดมินยังแก้ไขได้)' : ''}
+      ${r.files_purged_at ? `<br>ไฟล์ทั้งหมดของใบงานนี้ถูกลบตามรอบเก็บข้อมูล (จบงานเกิน ${ARCHIVE_DAYS} วัน) เมื่อ ${fmtDT(r.files_purged_at)} ข้อมูลอื่นยังอยู่ครบ`
+        : r.keep_files ? `<br>เก็บไฟล์ไว้ ไม่ลบตามรอบ${isAdmin() ? ` <button class="btn sm" data-act="keepFiles" data-id="${r.id}" data-v="">ให้ลบตามรอบปกติ</button>` : ''}`
+        : r.closed_at && reqBytes(r) ? `<br>ไฟล์ของใบงานนี้จะถูกลบประมาณ ${fmtDay(purgeDate(r))} (จบงานครบ ${ARCHIVE_DAYS} วัน)${isAdmin() ? ` <button class="btn sm" data-act="keepFiles" data-id="${r.id}" data-v="1">เก็บไฟล์ไว้</button> <button class="btn sm" data-act="zipOne" data-id="${r.id}">ดาวน์โหลดไฟล์ (.zip)</button>` : ''}` : ''}</div>` : ''}
     ${itemsHtml(r, staffCan)}
     ${budgetHtml(r)}
     ${r.detail ? `<div class="sec"><h4>รายละเอียด</h4><div class="box">${esc(r.detail)}</div></div>` : ''}`;
 
-  const files = (r.files || []).map(f => `<div class="file"><div class="fn"><b>${esc(f.name)}${f.side && SIDE_LABEL[f.side] ? `<span class="fside ${f.side}">${SIDE_LABEL[f.side]}</span>` : ''}</b><small>${fmtSize(f.size || 0)}, แนบโดย ${esc(f.uploaded_by || '-')} เมื่อ ${fmtDT(f.uploaded_at)}</small></div><button class="btn sm" data-act="file" data-path="${esc(f.path)}">เปิด</button></div>`).join('') || '<p class="note">ไม่มีไฟล์แนบ</p>';
+  const gone = !!r.files_purged_at;
+  const files = (r.files || []).map(f => `<div class="file${gone ? ' gone' : ''}"><div class="fn"><b>${esc(f.name)}${f.side && SIDE_LABEL[f.side] ? `<span class="fside ${f.side}">${SIDE_LABEL[f.side]}</span>` : ''}</b><small>${fmtSize(f.size || 0)}, แนบโดย ${esc(f.uploaded_by || '-')} เมื่อ ${fmtDT(f.uploaded_at)}${gone ? ' (ไฟล์ถูกลบตามรอบแล้ว)' : ''}</small></div>${gone ? '' : `<button class="btn sm" data-act="file" data-path="${esc(f.path)}">เปิด</button>`}</div>`).join('') || '<p class="note">ไม่มีไฟล์แนบ</p>';
 
   let vendorsHtml;
   if (staffCan && !isMori() && r.status === 'new') {
@@ -1860,8 +1988,8 @@ async function adminAddFiles(id, files, side) {
 }
 async function purge(ids) {
   const rows = S.rows.filter(r => ids.includes(r.id));
-  const paths = [...rows.flatMap(r => (r.files || []).map(f => f.path)), ...S.returns.filter(t => ids.includes(t.request_id)).flatMap(t => (t.files || []).map(f => f.path))];
-  if (paths.length) await sb.storage.from(CONFIG.BUCKET).remove(paths).catch(() => {});
+  const paths = rows.filter(r => !r.files_purged_at).flatMap(r => fileGroups(r).all.map(f => f.path)).filter(Boolean);
+  for (let k = 0; k < paths.length; k += 100) await sb.storage.from(CONFIG.BUCKET).remove(paths.slice(k, k + 100)).catch(() => {});
   const { error } = await sb.from('requests').delete().in('id', ids);
   if (error) return toast(error.message, 'err');
   S.rows = S.rows.filter(r => !ids.includes(r.id));
@@ -2051,6 +2179,20 @@ const A = {
   close: () => closeModal(),
   open: (el, id) => { S.editMode = null; openDetail(id); },
   export: () => exportExcel(),
+  loadOld: () => loadOld(),
+  dClear: () => { S.dFrom = S.dTo = ''; renderContent(); },
+  purgeList: () => openPurgeList(),
+  openOld: (el, id) => { if (!S.rows.some(x => x.id === id)) { const r = S.purgeRows.find(x => x.id === id); if (r) S.rows.push(r); } openDetail(id); },
+  zipOne: (el, id) => { const r = S.rows.find(x => x.id === id) || S.purgeRows.find(x => x.id === id); if (r) zipRows([r], pr(id) + '_ไฟล์', el); },
+  zipAll: el => zipRows(S.purgeRows, 'ไฟล์งานเก่า_' + todayYMD(), el),
+  keepFiles: async (el, id) => {
+    const keep = el.dataset.v === '1';
+    if (await patch(id, { keep_files: keep }, keep ? 'เก็บไฟล์ของใบงานนี้ไว้ ไม่ลบตามรอบ' : 'ใบงานนี้กลับมาลบไฟล์ตามรอบปกติ')) {
+      if (keep) S.purgeRows = S.purgeRows.filter(r => r.id !== id);
+      if (S.modalId === id) openDetail(id); else openPurgeList();
+      renderContent();
+    }
+  },
   calPrev: () => { S.calMonth.setMonth(S.calMonth.getMonth() - 1); renderContent(); },
   calNext: () => { S.calMonth.setMonth(S.calMonth.getMonth() + 1); renderContent(); },
   calToday: () => { S.calMonth = new Date(); S.calMonth.setDate(1); renderContent(); },
